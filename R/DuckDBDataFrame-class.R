@@ -639,6 +639,18 @@ setMethod("cbind", "DuckDBDataFrame", cbind.DuckDBDataFrame)
 ### Coercion
 ###
 
+#' @importFrom bit64 is.integer64
+.fitsInteger <- function(x) {
+    if (!is.integer64(x)) {
+        return(FALSE)
+    }
+    if (all(is.na(x))) {
+        return(TRUE)
+    }
+    rng <- range(x, na.rm = TRUE)
+    (rng[1L] >= -.Machine$integer.max) && (rng[2L] <= .Machine$integer.max)
+}
+
 #' @export
 #' @importFrom bit64 is.integer64
 #' @importFrom stats setNames
@@ -659,13 +671,10 @@ function(x, row.names = NULL, optional = FALSE, ...) {
             df <- df[, cols, drop = FALSE]
         }
 
-        # Downcast 64-bit to 32-bit integer where appropriate
-        if (nrow(df) > 0L) {
-            for (j in seq_along(df)) {
-                if (is.integer64(df[[j]]) &&
-                    (max(df[[j]], na.rm = TRUE) <= .Machine$integer.max)) {
-                    df[[j]] <- as.integer(df[[j]])
-                }
+        # Downcast 64-bit to 32-bit integer where every value fits
+        for (j in seq_along(df)) {
+            if (.fitsInteger(df[[j]])) {
+                df[[j]] <- as.integer(df[[j]])
             }
         }
 

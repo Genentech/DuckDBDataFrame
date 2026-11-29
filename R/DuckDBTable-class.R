@@ -1252,9 +1252,20 @@ setValidity2("DuckDBTable", function(x) {
                 exts <- unique(sub(".*\\.", "", files[hits]))
                 x <- .wrapFile(file.path(.escapeGlob(x), "**", paste0("*.", exts)),
                                "read_parquet")
+            } else {
+                .stopMissing(x, "has no Parquet files")
             }
-        }
+    } else if (isSingleString(x) && grepl("[/\\\\]", x) && !file.exists(x)) {
+        .stopMissing(x, "does not exist")
+    }
     x
+}
+
+.stopMissing <- function(path, why) {
+    stop(structure(
+        class = c("duckdbdataframe_missing", "duckdbdataframe_error", "error", "condition"),
+        list(message = sprintf("DuckDB could not open '%s': it %s", path, why),
+             call = NULL)))
 }
 
 #' @export
@@ -1270,12 +1281,18 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
          collevels = NULL) {
     # Acquire the connection if it is a string
     actual <- NULL
+    cols <- NULL
     if (is.character(conn)) {
-        actual <- try(colnames(open_dataset(conn)), silent = TRUE)
+        path <- conn
+        actual <- try(colnames(open_dataset(path)), silent = TRUE)
         if (inherits(actual, "try-error")) {
             actual <- NULL
         }
-        conn <- tbl(acquireDuckDBConn(), .wrapConn(conn))
+        what <- sprintf("open '%s'", .redactSecrets(paste(path, collapse = "', '")))
+        cols <- .withDuckDBError({
+            conn <- tbl(acquireDuckDBConn(), .wrapConn(path))
+            colnames(conn)
+        }, what)
     } else if (is(conn, "DuckDBTable")) {
         conn <- conn@conn
     } else if (!inherits(conn, "tbl_duckdb_connection")) {
@@ -1283,7 +1300,9 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
     }
 
     # DuckDB table connection can change column names
-    cols <- colnames(conn)
+    if (is.null(cols)) {
+        cols <- colnames(conn)
+    }
     cols <- setNames(cols, cols)
     if (!is.null(actual)) {
         if (k <- length(cols) - length(actual)) {

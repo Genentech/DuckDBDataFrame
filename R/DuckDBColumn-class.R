@@ -294,7 +294,7 @@ setMethod("as.vector", "DuckDBColumn", function(x, mode = "any") {
     }
 
     if (mode != "any") {
-        storage.mode(vec) <- mode
+        vec <- setNames(as.vector(vec, mode), names(vec))
     }
     vec
 })

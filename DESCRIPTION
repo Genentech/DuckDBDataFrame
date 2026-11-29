@@ -1,6 +1,6 @@
 Package: DuckDBDataFrame
-Version: 1.1.2
-Date: 2026-11-25
+Version: 1.1.3
+Date: 2026-11-29
 Title: DuckDB-Backed DataFrame and Table Structures
 Description:
     Provides DuckDB-backed implementations of core tabular data structures
@@ -21,11 +21,11 @@ Depends:
     R (>= 4.6.0),
     methods,
     stats,
-    bit64,
     S4Vectors,
     IRanges
 Imports:
     tools,
+    bit64,
     BiocGenerics,
     S4Arrays,
     SparseArray,

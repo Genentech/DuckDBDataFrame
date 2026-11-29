@@ -200,6 +200,26 @@ loadInstalledExtensions <- function(conn, extensions) {
     invisible(NULL)
 }
 
+#' @importFrom DBI dbExecute
+.setDuckDBOption <- function(conn, name, value, quote = TRUE, secret = FALSE) {
+    value <- as.character(value)
+    sql <- sprintf("SET %s = %s;", name,
+                   if (quote) sprintf("'%s'", gsub("'", "''", value, fixed = TRUE)) else value)
+    tryCatch({
+        dbExecute(conn, sql)
+        invisible(TRUE)
+    }, error = function(e) {
+        what <- if (secret) sprintf("the setting '%s'", name)
+                else sprintf("the setting '%s' = '%s'", name, value)
+        warning(structure(
+            class = c("duckdbdataframe_config_warning", "warning", "condition"),
+            list(message = sprintf("DuckDB did not apply %s: %s", what,
+                                   .duckdbErrorSummary(e)$message),
+                 call = NULL)))
+        invisible(FALSE)
+    })
+}
+
 #' @importFrom DBI dbExecute dbGetQuery
 configureExtensionAutoloading <- function(conn) {
     try(dbExecute(conn, "SET autoinstall_known_extensions = true;"), silent = TRUE)
@@ -212,8 +232,7 @@ configureExtensionAutoloading <- function(conn) {
         # loadExtension() runs
         for (setting in c("autoinstall_extension_repository",
                           "custom_extension_repository")) {
-            try(dbExecute(conn, sprintf("SET %s = '%s';", setting, repo)),
-                silent = TRUE)
+            .setDuckDBOption(conn, setting, repo)
         }
     }
     loadInstalledExtensions(conn, c("spatial", "httpfs"))
@@ -228,7 +247,7 @@ setExtensionDirectory <- function(conn) {
         ext_dir <- R_user_dir("DuckDBDataFrame", which = "cache")
     }
     dir.create(ext_dir, recursive = TRUE, showWarnings = FALSE)
-    dbExecute(conn, sprintf("SET extension_directory = '%s';", ext_dir))
+    .setDuckDBOption(conn, "extension_directory", ext_dir)
     invisible(ext_dir)
 }
 
@@ -426,16 +445,14 @@ configureOutOfCore <- function(conn) {
         ml <- .defaultMemoryLimit()
     }
     if (!is.null(ml)) {
-        try(dbExecute(conn, sprintf("SET memory_limit = '%s';",
-                                    gsub("'", "''", ml))), silent = TRUE)
+        .setDuckDBOption(conn, "memory_limit", ml)
     }
     td <- .outOfCoreSetting("DuckDBDataFrame.temp_directory", "BIOCDUCKDB_TEMP_DIRECTORY")
     if (is.null(td)) {
         td <- file.path(R_user_dir("DuckDBDataFrame", which = "cache"), "temp")
     }
     dir.create(td, recursive = TRUE, showWarnings = FALSE)
-    try(dbExecute(conn, sprintf("SET temp_directory = '%s';",
-                                gsub("'", "''", td))), silent = TRUE)
+    .setDuckDBOption(conn, "temp_directory", td)
     th <- .outOfCoreSetting("DuckDBDataFrame.threads", "BIOCDUCKDB_THREADS")
     if (is.null(th)) {
         dt <- .defaultThreads()
@@ -446,15 +463,21 @@ configureOutOfCore <- function(conn) {
     if (!is.null(th)) {
         th_int <- suppressWarnings(as.integer(th))
         if (!is.na(th_int) && th_int > 0L) {
-            try(dbExecute(conn, sprintf("SET threads = %d;", th_int)), silent = TRUE)
+            .setDuckDBOption(conn, "threads", th_int, quote = FALSE)
+        } else {
+            warning(structure(
+                class = c("duckdbdataframe_config_warning", "warning", "condition"),
+                list(message = sprintf(
+                    "DuckDB did not apply the setting 'threads' = '%s': it is not a positive whole number",
+                    th), call = NULL)))
         }
     }
     pio <- .outOfCoreSetting("DuckDBDataFrame.preserve_insertion_order",
                              "BIOCDUCKDB_PRESERVE_INSERTION_ORDER")
     if (!is.null(pio)) {
         pio_on <- tolower(pio) %in% c("true", "t", "1", "yes")
-        try(dbExecute(conn, sprintf("SET preserve_insertion_order = %s;",
-                                    if (pio_on) "true" else "false")), silent = TRUE)
+        .setDuckDBOption(conn, "preserve_insertion_order",
+                         if (pio_on) "true" else "false", quote = FALSE)
     }
     invisible(NULL)
 }
@@ -502,12 +525,13 @@ configureCloud <- function(conn) {
         if (is.null(val)) next
         if (identical(s[[1L]], "s3_use_ssl")) {
             on <- tolower(as.character(val)) %in% c("true", "t", "1", "yes")
-            try(dbExecute(conn, sprintf("SET s3_use_ssl = %s;",
-                                        if (on) "true" else "false")), silent = TRUE)
+            .setDuckDBOption(conn, "s3_use_ssl", if (on) "true" else "false",
+                             quote = FALSE)
         } else {
-            try(dbExecute(conn, sprintf("SET %s = '%s';", s[[1L]],
-                                        gsub("'", "''", as.character(val)))),
-                silent = TRUE)
+            .setDuckDBOption(conn, s[[1L]], val,
+                             secret = s[[1L]] %in% c("s3_access_key_id",
+                                                     "s3_secret_access_key",
+                                                     "s3_session_token"))
         }
     }
     invisible(NULL)
