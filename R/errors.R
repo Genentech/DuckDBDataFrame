@@ -7,8 +7,33 @@
 ### condition whose message is the cause, and keep the original in 'parent'.
 ###
 
+.SECRET_QUERY_KEYS <- paste0(
+    "X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|X-Goog-Signature|",
+    "X-Goog-Credential|AWSAccessKeyId|Signature|sig|sv|se|sp|token|access_token|",
+    "sas_token|api_key|apikey|key")
+
+.redactSecrets <- function(x) {
+    x <- gsub("(://)[^/@[:space:]'\"]+@", "\\1***@", x, perl = TRUE)
+    # the "?" can be "[?]" in a path that was escaped for a glob
+    x <- gsub(sprintf("((?:[?&]|\\[\\?\\])(?:%s)=)[^&[:space:]'\"]*", .SECRET_QUERY_KEYS),
+              "\\1***", x, perl = TRUE, ignore.case = TRUE)
+    x
+}
+
+.redactCondition <- function(e) {
+    for (field in c("message", "body", "header", "raw_message")) {
+        if (is.character(e[[field]])) {
+            e[[field]] <- .redactSecrets(e[[field]])
+        }
+    }
+    if (inherits(e[["parent"]], "condition")) {
+        e[["parent"]] <- .redactCondition(e[["parent"]])
+    }
+    e
+}
+
 .duckdbErrorSummary <- function(e) {
-    lines <- strsplit(conditionMessage(e), "\n", fixed = TRUE)[[1L]]
+    lines <- strsplit(.redactSecrets(conditionMessage(e)), "\n", fixed = TRUE)[[1L]]
     lines <- lines[nzchar(trimws(lines))]
     cause <- grep("^! ", lines, value = TRUE)
     short <- if (length(cause)) sub("^! ", "", cause[length(cause)]) else lines[1L]
@@ -33,11 +58,12 @@
                        text))
                 return()
             s <- .duckdbErrorSummary(e)
+            e <- .redactCondition(e)
             cond <- structure(
                 class = c("duckdbdataframe_error",
                           if (!is.null(s$type)) paste0("duckdb_", s$type),
                           "error", "condition"),
-                list(message = sprintf("DuckDB could not %s: %s", action, s$message),
+                list(message = sprintf("DuckDB could not %s: %s", .redactSecrets(action), s$message),
                      call = NULL, parent = e))
             stop(cond)
         })

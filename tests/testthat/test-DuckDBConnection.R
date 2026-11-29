@@ -68,10 +68,12 @@ test_that("configureOutOfCore leaves settings at defaults when unset", {
         releaseDuckDBConn()
     }, add = TRUE)
 
-    # A bad env value must not error the connection setup (SET is try()-guarded).
+    # A bad env value must not error the connection setup, and it is said
     Sys.setenv(BIOCDUCKDB_THREADS = "not-a-number")
     on.exit(Sys.unsetenv("BIOCDUCKDB_THREADS"), add = TRUE)
-    expect_s4_class(acquireDuckDBConn(), "duckdb_connection")
+    expect_warning(conn <- acquireDuckDBConn(), "'threads' = 'not-a-number'",
+                   class = "duckdbdataframe_config_warning")
+    expect_s4_class(conn, "duckdb_connection")
 })
 
 test_that(".slurmCpus / .defaultThreads read the SLURM CPU allocation", {

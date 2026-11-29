@@ -1,3 +1,44 @@
+# DuckDBDataFrame 1.0.3
+
+## Changes
+
+- `bit64` is imported and no longer attached with the package. Attaching it
+  masked base functions (`:`, `%in%`, `colSums`, `matrix`, `order`, `table` and
+  others) in the session of every user of the package, and printed a screen of
+  messages at `library()`. The `integer64` values that the package returns print
+  and compute as before, and a user who calls `as.integer64()` attaches `bit64`
+  as for any package.
+
+## Bug fixes
+
+- A 64 bit integer column was read as an R integer when its largest value fit,
+  and its smallest value was not looked at, so `-5e9` was read as `NA`. The
+  column is an integer only when every value is between the lowest and highest
+  integers that R holds, and is an `integer64` vector otherwise. A column that
+  is all `NA` is an integer, and no longer warns that it has no value to summarise.
+- `as.character()`, `as.factor()` and `as.vector(x, "character")` of a column
+  that holds a factor stopped with "invalid to change the storage mode of a
+  factor". They give the labels, as for a factor, and `as.vector(x, "integer")`
+  gives the codes. `as.vector(x)` still gives the factor. This is the call that
+  `ids = sce$cell_type` makes in the pseudobulk and aggregation functions.
+- Reading a table from a path that is not there, a directory without a Parquet
+  file, or a file that is damaged or cut short failed without saying which
+  resource or why. The error is of class `duckdbdataframe_error`
+  (`duckdbdataframe_missing` for the first two), names the path, and has the
+  cause as its message, not the query. A missing directory said "Parser Error:
+  syntax error at or near /".
+- A setting that DuckDB refuses is a warning of class
+  `duckdbdataframe_config_warning` that names the setting and the reason. A
+  `BIOCDUCKDB_MEMORY_LIMIT` or `BIOCDUCKDB_THREADS` that was mistyped was
+  dropped without a word, and the limit that the user meant to set was not in
+  force. The name of a key or token setting is given and its value is not. A quote
+  in the extension directory, the extension repository or the temporary directory
+  no longer ends the string of the setting.
+- A message about a URL no longer repeats the user and password of the URL, or
+  the value of a signature or token in its query string (`X-Amz-Signature`,
+  `X-Amz-Security-Token`, `token`, `sig` and the like), and neither does the
+  condition that the message was made from.
+
 # DuckDBDataFrame 1.0.2
 
 ## New features
