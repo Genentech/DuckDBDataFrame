@@ -10,6 +10,12 @@
 #' @param offset Non-negative integer scalar; global index shift for flat
 #'   table append (\code{\link{validateAppendOffset}}).
 #' @param path Directory containing Parquet files or hive partitions.
+#' @param text Character vector of messages or paths whose secrets (the user and
+#'   password of a URL, a signature or a token in its query string) are taken out
+#'   by \code{redactSecrets}.
+#' @param rows Logical; whether \code{resourceStamps} sums the rows of the
+#'   parts from their footers. \code{FALSE} counts the parts only and reads no
+#'   file.
 #' @param columns Character vector of column names required in an existing
 #'   dataset schema.
 #' @param arrowtypes Named list of \code{\link[arrow]{DataType}} objects or
@@ -100,6 +106,14 @@
 #'   \item{\code{parquetPartFiles}}{A character vector of the paths of the
 #'     part files of a resource, sorted in the C locale, or \code{character(0)}
 #'     when there are none.}
+#'   \item{\code{redactSecrets}}{\code{text} with the secrets of a URL replaced by
+#'     \code{***}.}
+#'   \item{\code{resourceStamps}}{A list with \code{parts}, the number of
+#'     part files of the resource (\code{\link{parquetPartFiles}}), and, unless
+#'     \code{rows = FALSE}, \code{rows}, the number of rows of those files, as a
+#'     double. Only the footers of the files are read. A part that is not a
+#'     Parquet file is an error of class \code{duckdbdataframe_unreadable_part}
+#'     that names the file.}
 #'   \item{\code{readParquetSchema}}{\code{\link[arrow]{Schema}} object.}
 #'   \item{\code{reconcileParquetSchema}}{Named list of resolved
 #'     \code{DataType} objects.}
@@ -163,6 +177,8 @@
 #'
 #' @aliases validateAppendOffset
 #' @aliases parquetPartFiles
+#' @aliases resourceStamps
+#' @aliases redactSecrets
 #' @aliases readParquetSchema
 #' @aliases reconcileParquetSchema
 #' @aliases checkHiveAppendPartitions
@@ -255,6 +271,42 @@ parquetPartFiles <- function(path) {
         return(sort(files, method = "radix"))
     }
     if (file.exists(path)) path else character()
+}
+
+#' @importFrom arrow ParquetFileReader ReadableFile
+.parquetFileRows <- function(file) {
+    tryCatch({
+        con <- ReadableFile$create(file)
+        on.exit(try(con$close(), silent = TRUE), add = TRUE)
+        as.numeric(ParquetFileReader$create(con)$num_rows)
+    }, error = function(e) {
+        .stopClassed("duckdbdataframe_unreadable_part",
+                     sprintf("the part '%s' is not a readable Parquet file: %s",
+                             file, sub("\n.*$", "", conditionMessage(e))),
+                     parent = e, file = file)
+    })
+}
+
+#' @export
+#' @rdname parquet-io
+#' @examples
+#' dir <- tempfile()
+#' dir.create(dir)
+#' arrow::write_parquet(data.frame(x = 1:3), file.path(dir, "part-0.parquet"))
+#' arrow::write_parquet(data.frame(x = 4:5), file.path(dir, "part-1.parquet"))
+#' resourceStamps(dir)
+resourceStamps <- function(path, rows = TRUE) {
+    if (!isTRUE(rows) && !isFALSE(rows)) {
+        stop("'rows' must be TRUE or FALSE")
+    }
+    files <- parquetPartFiles(path)
+    out <- list(parts = length(files))
+    if (rows) {
+        # a double, since a resource can hold more rows than an integer does
+        out[["rows"]] <- sum(vapply(files, .parquetFileRows, numeric(1L),
+                                    USE.NAMES = FALSE))
+    }
+    out
 }
 
 .partGlob <- function(dir, files = parquetPartFiles(dir)) {
@@ -660,8 +712,6 @@ function(query_sql, target_path, order_cols = NULL, partition_by = NULL,
 .dimtblSelectParts <- function(conn, dimtbl) {
     if (is.null(dimtbl) || ncol(dimtbl) == 0L)
         return(character())
-    if (nrow(dimtbl) != 1L)
-        stop("'dimtbl' must have exactly one row for lazy table export")
     vapply(seq_len(ncol(dimtbl)), function(j) {
         nm <- colnames(dimtbl)[j]
         val <- dimtbl[[j]][1L]
@@ -676,6 +726,30 @@ function(query_sql, target_path, order_cols = NULL, partition_by = NULL,
             stop("unsupported 'dimtbl' column type for column '", nm, "'")
         }
     }, character(1L))
+}
+
+.dimtblPerRow <- function(x, dimtbl) {
+    if (is.null(dimtbl) || ncol(dimtbl) == 0L || nrow(dimtbl) == 1L)
+        return(FALSE)
+    if (as.numeric(nrow(dimtbl)) != as.numeric(nrow(x)))
+        stop("'dimtbl' must have one row, or one row for each of the ", nrow(x),
+             " rows of the table that is written, and it has ", nrow(dimtbl))
+    TRUE
+}
+
+#' @importFrom dplyr copy_to inner_join
+.joinDimtbl <- function(conn_x, dimtbl, pos_col, conn) {
+    n <- ncol(dimtbl)
+    taken <- colnames(conn_x)
+    pos_dim <- freshName(taken, "__dimtbl_position__")
+    dim_names <- freshNames(c(taken, pos_dim), sprintf("__dimtbl_%d__", seq_len(n)))
+    cols <- c(list(seq_len(nrow(dimtbl))), lapply(seq_len(n), function(j) dimtbl[[j]]))
+    df <- as.data.frame(setNames(cols, c(pos_dim, dim_names)),
+                        stringsAsFactors = FALSE, check.names = FALSE)
+    tmp <- copy_to(conn, df, name = basename(tempfile("dimtbl_")),
+                   temporary = TRUE, overwrite = FALSE)
+    list(conn = inner_join(conn_x, tmp, by = setNames(pos_dim, pos_col)),
+         names = dim_names)
 }
 
 .duckdbIntTypeName <- function(arrow_type) {
@@ -718,8 +792,15 @@ function(x, indexcol = NULL, keycol = NULL, dimtbl = NULL, offset = 0L,
     # columns of the file, before the data columns are named, so that the join
     # does not have to select between names that differ only in case.
     pos_col <- freshName(c(colnames(conn_x), data_cols, kcols), "__position__")
-    if (!is.null(indexcol))
+    per_row <- .dimtblPerRow(x, dimtbl)
+    if (!is.null(indexcol) || per_row)
         conn_x <- addRowPosition(x, conn_x, pos_col)
+    dim_src <- NULL
+    if (per_row) {
+        joined <- .joinDimtbl(conn_x, dimtbl, pos_col, conn)
+        conn_x <- joined$conn
+        dim_src <- joined$names
+    }
     # A key can stand for names: a table read from a file that stores a number
     # per row and the names of the rows elsewhere has numbers as the values of
     # its key and the names as the names of those values. The names are what is
@@ -764,7 +845,14 @@ function(x, indexcol = NULL, keycol = NULL, dimtbl = NULL, offset = 0L,
         output_names <- c(output_names, keycol)
     }
 
-    select_parts <- c(select_parts, .dimtblSelectParts(conn, dimtbl))
+    if (per_row) {
+        select_parts <- c(select_parts, vapply(seq_len(ncol(dimtbl)), function(j) {
+            sprintf("%s AS %s", ref(dim_src[j]),
+                    as.character(dbQuoteIdentifier(conn, colnames(dimtbl)[j])))
+        }, character(1L)))
+    } else {
+        select_parts <- c(select_parts, .dimtblSelectParts(conn, dimtbl))
+    }
     if (!is.null(dimtbl) && ncol(dimtbl) > 0L)
         output_names <- c(output_names, colnames(dimtbl))
 

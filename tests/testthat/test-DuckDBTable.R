@@ -532,3 +532,50 @@ test_that("numeric and logical subscripts on a row_number-keyed table are row po
         expect_identical(as.character(rownames(x)), rownames(d))
     }
 })
+
+test_that("a subset of integer keys that is not a range is bounded by its smallest and largest key", {
+    skip_if_not_installed("arrow")
+    n <- 3000L
+    f <- tempfile(fileext = ".parquet")
+    on.exit(unlink(f))
+    arrow::write_parquet(data.frame(id = seq_len(n), v = as.numeric(seq_len(n))), f,
+                         chunk_size = 500L)
+    x <- DuckDBTable(f, datacols = "v", keycols = list(id = seq_len(n)))
+    render <- function(y) dbplyr::sql_render(tblconn(y))
+
+    # an IN list (few keys, many ranges) and a join (more than the threshold)
+    for (sel in list(seq(1000L, 2998L, by = 33L), seq(1000L, 2998L, by = 3L))) {
+        y <- x[list(id = sel), , drop = FALSE]
+        sql <- render(y)
+        expect_match(sql, "BETWEEN 1000 AND", fixed = TRUE)
+        expect_identical(as.numeric(as.data.frame(y)$v), as.numeric(sel))
+    }
+
+    # a set that is one range, or a few, keeps the filter that it had
+    one <- render(x[list(id = 100:200), , drop = FALSE])
+    expect_match(one, "BETWEEN 100 AND 200", fixed = TRUE)
+    expect_false(grepl("AND (id BETWEEN", one, fixed = TRUE))
+})
+
+test_that("the bound on a set of keys leaves out nothing that the set holds", {
+    skip_if_not_installed("arrow")
+    f <- tempfile(fileext = ".parquet")
+    on.exit(unlink(f))
+    arrow::write_parquet(data.frame(id = 1:400, v = as.numeric(1:400)), f)
+    x <- DuckDBTable(f, datacols = "v", keycols = list(id = 1:400))
+    sel <- c(seq(5L, 395L, by = 2L), 400L)
+    y <- x[list(id = sel), , drop = FALSE]
+    expect_identical(sort(as.numeric(as.data.frame(y)$v)), as.numeric(sort(sel)))
+})
+
+test_that("a subset of keys that are not integers has no bound", {
+    skip_if_not_installed("arrow")
+    f <- tempfile(fileext = ".parquet")
+    on.exit(unlink(f))
+    ids <- sprintf("k%03d", 1:400)
+    arrow::write_parquet(data.frame(id = ids, v = as.numeric(1:400)), f)
+    x <- DuckDBTable(f, datacols = "v", keycols = list(id = ids))
+    y <- x[list(id = ids[seq(2L, 399L, by = 3L)]), , drop = FALSE]
+    expect_false(grepl("BETWEEN", dbplyr::sql_render(tblconn(y)), fixed = TRUE))
+    expect_identical(nrow(as.data.frame(y)), length(seq(2L, 399L, by = 3L)))
+})

@@ -50,7 +50,7 @@ test_that("a column that the code adds to a query has a name that cannot be the 
     code <- .package_code()
     stems <- c("__index__", "__name__", "__position__", "__alias__", "__split_part__",
                "__g%d__", "__position_", "__key_count__", "__nonmissing__", "__n__",
-               "__w%d__", "__element__")
+               "__w%d__", "__element__", "__dimtbl_position__", "__dimtbl_%d__")
     found <- unique(unlist(regmatches(unlist(code), gregexpr("\"__[A-Za-z0-9_%]*__?\"", unlist(code)))))
     found <- gsub("\"", "", found)
     expect_identical(setdiff(found, stems), character())

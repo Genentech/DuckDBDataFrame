@@ -1040,3 +1040,49 @@ test_that("a key named like the index column is not overwritten by the position"
     expect_identical(written[["__name__"]], cells)
     expect_identical(written[["x"]], c(10, 20, 30, 40)[match(key_values, key_values)])
 })
+
+test_that("a lazy table is written with a value of dimtbl for each of its rows", {
+    f <- tempfile(fileext = ".parquet")
+    on.exit(unlink(f))
+    # stored out of the order of its keys: the rows of dimtbl follow the object,
+    # which is in the order of the keys that it is given
+    arrow::write_parquet(data.frame(id = c("d", "b", "a", "c"), v = c(40, 20, 10, 30)), f)
+    x <- DuckDBTable(f, datacols = "v", keycols = list(id = c("d", "b", "a", "c")))
+    dimtbl <- S4Vectors::DataFrame(`__g__` = c(1L, 1L, 2L, 2L), `__label__` = c("w", "x", "y", "z"),
+                                     check.names = FALSE)
+    out <- tempfile()
+    on.exit(unlink(out, recursive = TRUE), add = TRUE)
+    res <- writeDuckDBTableParquet(x, out, dimtbl = dimtbl)
+    w <- as.data.frame(arrow::read_parquet(res$path))
+    w <- w[order(as.integer(w[["__index__"]])), ]
+    # row i of dimtbl belongs to the row at position i of the object
+    expect_identical(w[["__name__"]], c("d", "b", "a", "c"))
+    expect_identical(as.numeric(w$v), c(40, 20, 10, 30))
+    expect_identical(as.integer(w[["__g__"]]), c(1L, 1L, 2L, 2L))
+    expect_identical(w[["__label__"]], c("w", "x", "y", "z"))
+    # and the same rows of the file are the same rows whatever order it is stored in
+    expect_identical(as.integer(w[["__index__"]]), 1:4)
+    expect_true(all(c("__index__", "__name__", "__g__", "__label__", "v") %in% names(w)))
+})
+
+test_that("a dimtbl with one row is the same value in every row, and a dimtbl of any other length is refused", {
+    f <- tempfile(fileext = ".parquet")
+    on.exit(unlink(f))
+    arrow::write_parquet(data.frame(id = c("a", "b", "c"), v = c(1, 2, 3)), f)
+    x <- DuckDBDataFrame(f, keycol = "id")
+    out <- tempfile()
+    on.exit(unlink(out, recursive = TRUE), add = TRUE)
+    res <- writeDuckDBTableParquet(x, out, dimtbl = S4Vectors::DataFrame(`__g__` = 7L, check.names = FALSE))
+    expect_identical(as.integer(arrow::read_parquet(res$path)[["__g__"]]), rep(7L, 3L))
+    expect_error(writeDuckDBTableParquet(x, tempfile(), dimtbl = S4Vectors::DataFrame(`__g__` = 1:2, check.names = FALSE)),
+                 "one row for each of the 3 rows")
+})
+
+test_that("a per-row dimtbl cannot be mistaken for a column of the table", {
+    f <- tempfile(fileext = ".parquet")
+    on.exit(unlink(f))
+    arrow::write_parquet(data.frame(id = c("a", "b"), part = c("p", "q")), f)
+    x <- DuckDBDataFrame(f, keycol = "id")
+    expect_error(writeDuckDBTableParquet(x, tempfile(), dimtbl = S4Vectors::DataFrame(part = 1:2)),
+                 "a column of 'dimtbl'")
+})

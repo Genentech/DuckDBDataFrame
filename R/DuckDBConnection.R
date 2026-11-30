@@ -211,11 +211,9 @@ loadInstalledExtensions <- function(conn, extensions) {
     }, error = function(e) {
         what <- if (secret) sprintf("the setting '%s'", name)
                 else sprintf("the setting '%s' = '%s'", name, value)
-        warning(structure(
-            class = c("duckdbdataframe_config_warning", "warning", "condition"),
-            list(message = sprintf("DuckDB did not apply %s: %s", what,
-                                   .duckdbErrorSummary(e)$message),
-                 call = NULL)))
+        .warnClassed("duckdbdataframe_config_warning",
+                     sprintf("DuckDB did not apply %s: %s", what,
+                             .duckdbErrorSummary(e)$message))
         invisible(FALSE)
     })
 }
@@ -465,11 +463,9 @@ configureOutOfCore <- function(conn) {
         if (!is.na(th_int) && th_int > 0L) {
             .setDuckDBOption(conn, "threads", th_int, quote = FALSE)
         } else {
-            warning(structure(
-                class = c("duckdbdataframe_config_warning", "warning", "condition"),
-                list(message = sprintf(
-                    "DuckDB did not apply the setting 'threads' = '%s': it is not a positive whole number",
-                    th), call = NULL)))
+            .warnClassed("duckdbdataframe_config_warning", sprintf(
+                "DuckDB did not apply the setting 'threads' = '%s': it is not a positive whole number",
+                th))
         }
     }
     pio <- .outOfCoreSetting("DuckDBDataFrame.preserve_insertion_order",

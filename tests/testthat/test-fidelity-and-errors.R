@@ -134,7 +134,7 @@ test_that("a directory with parquet files and an incomplete marker is still refu
 })
 
 test_that("secrets of a URL are taken out of a message", {
-    redact <- DuckDBDataFrame:::.redactSecrets
+    redact <- redactSecrets
     expect_identical(redact("http://user:PASSW0RD@host:9/pkg"), "http://***@host:9/pkg")
     expect_identical(redact("https://h/p?a=1&X-Amz-Signature=SIGSECRET&b=2"),
                      "https://h/p?a=1&X-Amz-Signature=***&b=2")

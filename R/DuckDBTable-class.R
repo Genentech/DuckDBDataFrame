@@ -584,6 +584,20 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
 }
 
 #' @importFrom dplyr filter
+#' @importFrom bit64 is.integer64
+.apply_member_filter <- function(conn, col_name, set) {
+    conn <- .apply_key_filter(conn, col_name, set)
+    if (is.integer(set) || is.integer64(set)) {
+        set <- set[!is.na(set)]
+        if (length(set) > 1L) {
+            bounds <- .build_range_filter(conn, col_name, list(range(set)))
+            conn <- filter(conn, !!bounds)
+        }
+    }
+    conn
+}
+
+#' @importFrom dplyr filter
 .filter_tblconn <- function(conn, keycols, dimtbls) {
     for (i in names(keycols)) {
         set <- unique(keycols[[i]])
@@ -631,7 +645,7 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
                 if (!is.null(range_filter)) {
                     conn <- filter(conn, !!range_filter)
                 } else if (ncomp >= k) {
-                    conn <- .apply_key_filter(conn, i, set)
+                    conn <- .apply_member_filter(conn, i, set)
                 } else {
                     conn <- .apply_key_filter(conn, i, comp, complement = TRUE)
                 }
@@ -641,7 +655,7 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
             if (!is.null(range_filter)) {
                 conn <- filter(conn, !!range_filter)
             } else {
-                conn <- .apply_key_filter(conn, i, set)
+                conn <- .apply_member_filter(conn, i, set)
             }
         }
     }
@@ -1230,12 +1244,18 @@ setValidity2("DuckDBTable", function(x) {
 
 .INCOMPLETE_MARKER <- "_INCOMPLETE"
 
+.literalIfFile <- function(x) {
+    exists <- file.exists(x) & !dir.exists(x)
+    x[exists] <- .escapeGlob(x[exists])
+    x
+}
+
 #' @importFrom S4Vectors isSingleString
 .wrapConn <- function(x) {
     if (all(grepl("(?i)\\.(csv|tsv)(\\.gz)?$", x))) {
-        x <- .wrapFile(x, "read_csv")
+        x <- .wrapFile(.literalIfFile(x), "read_csv")
     } else if (all(grepl(paste0("(?i)\\.(", paste(.PARQUET_EXTENSIONS, collapse = "|"), ")$"), x))) {
-        x <- .wrapFile(x, "read_parquet")
+        x <- .wrapFile(.literalIfFile(x), "read_parquet")
     } else if (isSingleString(x) && .isRemotePath(x)) {
             configureCloud(acquireDuckDBConn())
             x <- .wrapFile(file.path(.escapeGlob(x), "**"), "read_parquet")
@@ -1258,11 +1278,27 @@ setValidity2("DuckDBTable", function(x) {
     x
 }
 
+.stopMixedLayout <- function(path, arrow_cols, duckdb_cols) {
+    files <- if (length(path) == 1L && dir.exists(path)) parquetPartFiles(path) else character()
+    rel <- substring(files, nchar(path) + 2L)
+    partitioned <- grepl("=", dirname(rel), fixed = TRUE)
+    stray <- if (any(partitioned) && !all(partitioned)) rel[!partitioned] else character()
+    .stopClassed("duckdbdataframe_mixed_layout", sprintf(
+        paste0("DuckDB could not open '%s': its files do not share one layout, so the ",
+               "columns that they have are not the same for every file (%s)%s"),
+        paste(path, collapse = "', '"),
+        paste(setdiff(arrow_cols, duckdb_cols), collapse = ", "),
+        if (length(stray))
+            paste0(". These files are not in a partition directory, and the others are: ",
+                   paste(sprintf("'%s'", head(stray, 5L)), collapse = ", "),
+                   if (length(stray) > 5L) ", ...")
+        else ""),
+        files = stray)
+}
+
 .stopMissing <- function(path, why) {
-    stop(structure(
-        class = c("duckdbdataframe_missing", "duckdbdataframe_error", "error", "condition"),
-        list(message = sprintf("DuckDB could not open '%s': it %s", path, why),
-             call = NULL)))
+    .stopClassed("duckdbdataframe_missing",
+                 sprintf("DuckDB could not open '%s': it %s", path, why))
 }
 
 #' @export
@@ -1285,7 +1321,7 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
         if (inherits(actual, "try-error")) {
             actual <- NULL
         }
-        what <- sprintf("open '%s'", .redactSecrets(paste(path, collapse = "', '")))
+        what <- sprintf("open '%s'", redactSecrets(paste(path, collapse = "', '")))
         cols <- .withDuckDBError({
             conn <- tbl(acquireDuckDBConn(), .wrapConn(path))
             colnames(conn)
@@ -1302,6 +1338,9 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
     }
     cols <- setNames(cols, cols)
     if (!is.null(actual)) {
+        if (length(actual) > length(cols)) {
+            .stopMixedLayout(path, actual, cols)
+        }
         if (k <- length(cols) - length(actual)) {
             actual <- c(actual, tail(cols, k))
         }

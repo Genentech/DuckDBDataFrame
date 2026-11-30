@@ -1,3 +1,51 @@
+# DuckDBDataFrame 1.0.5
+
+## New features
+
+- `resourceStamps()` is exported. It gives the number of parts of a resource
+  (`parts`, from `parquetPartFiles()`) and the number of rows of those parts
+  (`rows`, a double, summed from the Parquet footers, so no data is read). It is
+  the one place that counts what a resource holds, for the packages of the suite
+  to record when they write a resource and to compare when they read it.
+  `resourceStamps(path, rows = FALSE)` counts the parts and reads no file. A part
+  that is not a Parquet file, as the `._part-0.parquet` file that macOS leaves
+  beside a copy, is an error of class `duckdbdataframe_unreadable_part` that
+  names the file.
+- `redactSecrets()` is exported. It takes the user and password of a URL, and the
+  value of a signature or token in its query string, out of a message. The
+  packages of the suite use it for the messages that name a remote path.
+
+## Bug fixes
+
+- `writeDuckDBTableParquet()` of a lazy table with a `dimtbl` that has a value
+  for each row, as the group of each feature or cell of a partitioned package,
+  stopped with "'dimtbl' must have exactly one row for lazy table export". The
+  value of row `i` of `dimtbl` is written for the row at position `i` of the
+  object, in the order of the object and not of the file, which is the meaning
+  that a `dimtbl` has for a table in memory. A `dimtbl` with one row is the same
+  value in every row, as before, and one of any other length is an error that
+  says how many rows it needs. Writing a package that was read from a partitioned
+  one, to repartition it without loading it, works.
+- A subset of integer keys that is not one range, as the cells of a cluster or a
+  bounding box, is now bounded by the smallest and largest key of the set, as well
+  as being tested for membership. The test alone (an `IN` list, or a join for
+  more than 256 keys) lets DuckDB skip no row group of a file that is sorted by the
+  key, and the bound does. The rows are the same.
+- A file that is there is read as itself whatever characters its name has:
+  `DuckDBDataFrame("a[1].parquet")` read the pattern that matches `a1.parquet`. A
+  path that names no file is still read as a pattern (`dir/*.parquet`).
+- A hive-partitioned directory with a part at its top (a file that was copied
+  beside the partition directories) stopped with "'names' attribute [2] must be
+  the same length as the vector [1]". The error is of class
+  `duckdbdataframe_mixed_layout`, names the files that are not in a partition
+  directory, and says that the files do not share one layout.
+
+## Changes
+
+- `duckdbdataframe_too_large` is a kind of `duckdbdataframe_error`, so a handler
+  for the errors of the package handles it too. The conditions of the package are
+  made by one function, and a class of one is not shown to change.
+
 # DuckDBDataFrame 1.0.4
 
 ## New features
