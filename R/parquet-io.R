@@ -97,6 +97,9 @@
 #'     \code{compression} and \code{compression_level}: \code{"zstd"} and
 #'     \code{level} when \code{\link[arrow]{codec_is_available}("zstd")} is
 #'     \code{TRUE}, otherwise \code{"snappy"} and \code{NULL}.}
+#'   \item{\code{parquetPartFiles}}{A character vector of the paths of the
+#'     part files of a resource, sorted in the C locale, or \code{character(0)}
+#'     when there are none.}
 #'   \item{\code{readParquetSchema}}{\code{\link[arrow]{Schema}} object.}
 #'   \item{\code{reconcileParquetSchema}}{Named list of resolved
 #'     \code{DataType} objects.}
@@ -159,6 +162,7 @@
 #' \code{\link[DuckDBArray]{writeCoordArray}}
 #'
 #' @aliases validateAppendOffset
+#' @aliases parquetPartFiles
 #' @aliases readParquetSchema
 #' @aliases reconcileParquetSchema
 #' @aliases checkHiveAppendPartitions
@@ -227,11 +231,46 @@ validateAppendOffset <- function(offset) {
     ParquetFileReader$create(con)$GetSchema()
 }
 
+.PARQUET_EXTENSIONS <- c("parquet", "pq", "parq")
+
+#' @export
+#' @rdname parquet-io
+#' @examples
+#' dir <- tempfile()
+#' dir.create(dir)
+#' arrow::write_parquet(data.frame(x = 1:3), file.path(dir, "part-0.parquet"))
+#' file.create(file.path(dir, "_SUCCESS"))
+#' basename(parquetPartFiles(dir))
+parquetPartFiles <- function(path) {
+    if (!is.character(path) || length(path) != 1L || is.na(path)) {
+        stop("'path' must be a single string")
+    }
+    if (dir.exists(path)) {
+        files <- list.files(path,
+                            pattern = paste0("[.](", paste(.PARQUET_EXTENSIONS, collapse = "|"), ")$"),
+                            ignore.case = TRUE, recursive = TRUE,
+                            all.files = TRUE, full.names = TRUE)
+        # a directory that is named like a part is not a part
+        files <- files[!dir.exists(files)]
+        return(sort(files, method = "radix"))
+    }
+    if (file.exists(path)) path else character()
+}
+
+.partGlob <- function(dir, files = parquetPartFiles(dir)) {
+    exts <- unique(tolower(sub("^.*[.]", "", basename(files))))
+    cls <- vapply(exts, function(ext) {
+        paste(sprintf("[%s%s]", substring(ext, seq_len(nchar(ext)), seq_len(nchar(ext))),
+                      toupper(substring(ext, seq_len(nchar(ext)), seq_len(nchar(ext))))),
+              collapse = "")
+    }, character(1L))
+    file.path(.escapeGlob(dir), "**", paste0("*.", cls))
+}
+
 #' @export
 #' @rdname parquet-io
 readParquetSchema <- function(path, columns = NULL) {
-    files <- list.files(path, pattern = "\\.parquet$", recursive = TRUE,
-                        full.names = TRUE)
+    files <- parquetPartFiles(path)
     if (length(files) == 0L) {
         stop("'append = TRUE' but no parquet files found under ", path)
     }

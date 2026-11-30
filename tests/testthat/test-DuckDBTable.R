@@ -383,7 +383,7 @@ test_that("a directory with sibling files is still readable", {
     arrow::write_parquet(data.frame(v = 4L), file.path(dir, "sub", "p.parquet"))
     expect_identical(nrow(as.data.frame(DuckDBDataFrame(dir))), 4L)
 
-    # a mixed .parquet/.pq directory globs both extensions
+    # a mixed .parquet/.pq directory is read from both
     arrow::write_parquet(data.frame(v = 5:6), file.path(dir, "part-1.pq"))
     expect_identical(nrow(as.data.frame(DuckDBDataFrame(dir))), 6L)
 })

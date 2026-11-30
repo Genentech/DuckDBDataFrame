@@ -1,3 +1,25 @@
+# DuckDBDataFrame 1.1.4
+
+## New features
+
+- `parquetPartFiles()` is exported. It gives the part files of a resource, the
+  files that a read of the directory uses, and it is the one definition of them
+  for the packages of the suite: every file with a Parquet extension (`.parquet`,
+  `.pq` or `.parq`, in any case) at any depth, including names that begin with `_`
+  or `.`, sorted in the C locale. A file of another kind in the directory
+  (`README.txt`, `_SUCCESS`, `.DS_Store`, `x.parquet.bak`) is not a part.
+- A directory can hold parts with different Parquet extensions, and a single file
+  with a `.parq` extension is read as a Parquet file, as `.parquet` and `.pq` are.
+
+## Bug fixes
+
+- A directory that holds only parts with a name that begins with `.` was said to
+  have no Parquet files, though DuckDB reads them, as it reads such a part when
+  the directory has others. A directory with parts named `.PARQUET` or `.Pq` was
+  read only when the extension was in the case of the first one that was found.
+  The files that the directory is checked for and the files that are read are now
+  the same files, and `readParquetSchema()` uses them too.
+
 # DuckDBDataFrame 1.1.3
 
 ## Changes
