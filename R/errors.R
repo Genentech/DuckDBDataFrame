@@ -12,18 +12,22 @@
     "X-Goog-Credential|AWSAccessKeyId|Signature|sig|sv|se|sp|token|access_token|",
     "sas_token|api_key|apikey|key")
 
-.redactSecrets <- function(x) {
-    x <- gsub("(://)[^/@[:space:]'\"]+@", "\\1***@", x, perl = TRUE)
+#' @export
+#' @rdname parquet-io
+#' @examples
+#' redactSecrets("could not read https://user:pw@host/p?X-Amz-Signature=abc&a=1")
+redactSecrets <- function(text) {
+    text <- gsub("(://)[^/@[:space:]'\"]+@", "\\1***@", text, perl = TRUE)
     # the "?" can be "[?]" in a path that was escaped for a glob
-    x <- gsub(sprintf("((?:[?&]|\\[\\?\\])(?:%s)=)[^&[:space:]'\"]*", .SECRET_QUERY_KEYS),
-              "\\1***", x, perl = TRUE, ignore.case = TRUE)
-    x
+    text <- gsub(sprintf("((?:[?&]|\\[\\?\\])(?:%s)=)[^&[:space:]'\"]*", .SECRET_QUERY_KEYS),
+                 "\\1***", text, perl = TRUE, ignore.case = TRUE)
+    text
 }
 
 .redactCondition <- function(e) {
     for (field in c("message", "body", "header", "raw_message")) {
         if (is.character(e[[field]])) {
-            e[[field]] <- .redactSecrets(e[[field]])
+            e[[field]] <- redactSecrets(e[[field]])
         }
     }
     if (inherits(e[["parent"]], "condition")) {
@@ -32,8 +36,21 @@
     e
 }
 
+.packageCondition <- function(kind, classes, message, ...) {
+    structure(class = c(classes, kind, "condition"),
+              list(message = message, call = NULL, ...))
+}
+
+.stopClassed <- function(classes, message, ...) {
+    stop(.packageCondition("error", unique(c(classes, "duckdbdataframe_error")), message, ...))
+}
+
+.warnClassed <- function(classes, message, ...) {
+    warning(.packageCondition("warning", classes, message, ...))
+}
+
 .duckdbErrorSummary <- function(e) {
-    lines <- strsplit(.redactSecrets(conditionMessage(e)), "\n", fixed = TRUE)[[1L]]
+    lines <- strsplit(redactSecrets(conditionMessage(e)), "\n", fixed = TRUE)[[1L]]
     lines <- lines[nzchar(trimws(lines))]
     cause <- grep("^! ", lines, value = TRUE)
     short <- if (length(cause)) sub("^! ", "", cause[length(cause)]) else lines[1L]
@@ -50,8 +67,7 @@
     withCallingHandlers(
         expr,
         error = function(e) {
-            if (inherits(e, "duckdbdataframe_error") ||
-                inherits(e, "duckdbdataframe_too_large"))
+            if (inherits(e, "duckdbdataframe_error"))
                 return()
             text <- paste(conditionMessage(e), paste(class(e), collapse = " "))
             if (!grepl("duckdb|dbplyr|Failed to collect|Error type:|Binder Error|Conversion Error|Out of Range|Invalid Input|Catalog Error|Parser Error|IO Error|Out of Memory",
@@ -59,13 +75,9 @@
                 return()
             s <- .duckdbErrorSummary(e)
             e <- .redactCondition(e)
-            cond <- structure(
-                class = c("duckdbdataframe_error",
-                          if (!is.null(s$type)) paste0("duckdb_", s$type),
-                          "error", "condition"),
-                list(message = sprintf("DuckDB could not %s: %s", .redactSecrets(action), s$message),
-                     call = NULL, parent = e))
-            stop(cond)
+            .stopClassed(if (!is.null(s$type)) paste0("duckdb_", s$type),
+                         sprintf("DuckDB could not %s: %s", redactSecrets(action), s$message),
+                         parent = e)
         })
 }
 
@@ -80,19 +92,16 @@
         stop("option 'DuckDBDataFrame.max_cells' must be a single number")
     cells <- as.numeric(n) * (length(x@datacols) + length(x@keycols))
     if (cells > limit) {
-        stop(structure(
-            class = c("duckdbdataframe_too_large", "error", "condition"),
-            list(message = sprintf(
-                paste0("collecting %s rows of %d columns would put %s values in memory, ",
-                       "about %.1f GB, and the limit is %s. Select fewer rows or columns, ",
-                       "compute in DuckDB (an aggregate, or head()), or raise the limit with ",
-                       "options(DuckDBDataFrame.max_cells = ...)."),
-                format(n, big.mark = ",", scientific = FALSE),
-                length(x@datacols) + length(x@keycols),
-                format(cells, big.mark = ",", scientific = FALSE),
-                cells * 8 / 2^30,
-                format(limit, big.mark = ",", scientific = FALSE)),
-                call = NULL)))
+        .stopClassed("duckdbdataframe_too_large", sprintf(
+            paste0("collecting %s rows of %d columns would put %s values in memory, ",
+                   "about %.1f GB, and the limit is %s. Select fewer rows or columns, ",
+                   "compute in DuckDB (an aggregate, or head()), or raise the limit with ",
+                   "options(DuckDBDataFrame.max_cells = ...)."),
+            format(n, big.mark = ",", scientific = FALSE),
+            length(x@datacols) + length(x@keycols),
+            format(cells, big.mark = ",", scientific = FALSE),
+            cells * 8 / 2^30,
+            format(limit, big.mark = ",", scientific = FALSE)))
     }
     invisible(x)
 }

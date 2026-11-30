@@ -229,13 +229,37 @@ test_that("a directory with a name that has glob characters is read from its own
     expect_identical(length(parquetPartFiles(dir)), 1L)
 })
 
-test_that("a part at the top of a hive-partitioned directory is an error, not a table that reads", {
+test_that("a part at the top of a hive-partitioned directory is an error that names it", {
     # DuckDB reads the partition column only when every file has it, and arrow
-    # reads it when any file has it, so the names of the columns disagree and
-    # the read stops. The message is not about the stray file; a check of the
-    # files of the resource, made before the read, is what names it.
+    # reads it when any file has it, so the columns that they report disagree.
     dir <- .mk_resource(2L, hive = TRUE)
     on.exit(unlink(dir, recursive = TRUE))
     .write_part(dir, "stray.parquet")
-    expect_error(DuckDBDataFrame(dir))
+    err <- tryCatch(DuckDBDataFrame(dir), error = function(e) e)
+    expect_s3_class(err, "duckdbdataframe_mixed_layout")
+    expect_s3_class(err, "duckdbdataframe_error")
+    expect_match(conditionMessage(err), "'stray.parquet'", fixed = TRUE)
+    expect_match(conditionMessage(err), basename(dir), fixed = TRUE)
+    expect_identical(err$files, "stray.parquet")
+    # without the stray file the directory reads again
+    unlink(file.path(dir, "stray.parquet"))
+    expect_identical(.nrow_read(dir), 6L)
+})
+
+test_that("a file with glob characters in its name is read as itself, and a pattern is still a pattern", {
+    base <- tempfile()
+    dir.create(base)
+    on.exit(unlink(base, recursive = TRUE))
+    arrow::write_parquet(data.frame(v = 1:2), file.path(base, "a[1].parquet"))
+    arrow::write_parquet(data.frame(v = 99L), file.path(base, "a1.parquet"))
+    expect_identical(sort(as.data.frame(DuckDBDataFrame(file.path(base, "a[1].parquet")))$v), 1:2)
+    csv <- file.path(base, "b*.csv")
+    write.csv(data.frame(v = 5:7), csv, row.names = FALSE)
+    write.csv(data.frame(v = 0L), file.path(base, "bx.csv"), row.names = FALSE)
+    expect_identical(sort(as.data.frame(DuckDBDataFrame(csv))$v), 5:7)
+    # a pattern that names no file is a pattern
+    dir <- .mk_resource(3L)
+    on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+    expect_identical(.nrow_read(dir), 9L)
+    expect_identical(nrow(as.data.frame(DuckDBDataFrame(file.path(dir, "part-*.parquet")))), 9L)
 })

@@ -49,6 +49,13 @@ test_that("a collection of too many values is refused before it is run", {
     on.exit(options(old), add = TRUE)
     err <- tryCatch(as.data.frame(d$table), error = function(e) e)
     expect_s3_class(err, "duckdbdataframe_too_large")
+    # a handler for the errors of the package sees this one too, and it is not
+    # wrapped as an error of DuckDB when it passes through one
+    expect_s3_class(err, "duckdbdataframe_error")
+    expect_identical(class(err)[1:2], c("duckdbdataframe_too_large", "duckdbdataframe_error"))
+    expect_identical(class(tryCatch(DuckDBDataFrame:::.withDuckDBError(stop(err), "read"),
+                                    error = function(e) e))[1L],
+                     "duckdbdataframe_too_large")
     expect_match(conditionMessage(err), "3 rows of 3 columns would put 9 values in memory")
     expect_match(conditionMessage(err), "DuckDBDataFrame.max_cells")
     expect_s3_class(as.data.frame(head(d$table, 1L)), "data.frame")
@@ -77,4 +84,24 @@ test_that("the dry run reports what the write writes, and what it refuses", {
     expect_output(print(bad), "not writable")
     # without an index the name is free, and the report says so
     expect_true(checkWritable(clash$table, indexcol = NULL)$writable)
+})
+
+test_that("the conditions of the package are made in one place", {
+    mk <- DuckDBDataFrame:::.packageCondition
+    cond <- mk("error", "duckdbdataframe_x", "a message", file = "f")
+    expect_identical(class(cond), c("duckdbdataframe_x", "error", "condition"))
+    expect_identical(conditionMessage(cond), "a message")
+    expect_null(conditionCall(cond))
+    expect_identical(cond$file, "f")
+    err <- tryCatch(DuckDBDataFrame:::.stopClassed("duckdbdataframe_x", "boom", parent = 1L),
+                    error = function(e) e)
+    expect_identical(class(err), c("duckdbdataframe_x", "duckdbdataframe_error", "error", "condition"))
+    expect_identical(err$parent, 1L)
+    # a class that is already the last one is not repeated
+    err2 <- tryCatch(DuckDBDataFrame:::.stopClassed("duckdbdataframe_error", "boom"),
+                     error = function(e) e)
+    expect_identical(class(err2), c("duckdbdataframe_error", "error", "condition"))
+    w <- tryCatch(DuckDBDataFrame:::.warnClassed("duckdbdataframe_w", "careful"),
+                  warning = function(w) w)
+    expect_identical(class(w), c("duckdbdataframe_w", "warning", "condition"))
 })

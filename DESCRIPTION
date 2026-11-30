@@ -1,5 +1,5 @@
 Package: DuckDBDataFrame
-Version: 1.1.4
+Version: 1.1.5
 Date: 2026-11-30
 Title: DuckDB-Backed DataFrame and Table Structures
 Description:
