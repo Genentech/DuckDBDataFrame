@@ -1234,7 +1234,7 @@ setValidity2("DuckDBTable", function(x) {
 .wrapConn <- function(x) {
     if (all(grepl("(?i)\\.(csv|tsv)(\\.gz)?$", x))) {
         x <- .wrapFile(x, "read_csv")
-    } else if (all(grepl("(?i)\\.(parquet|pq)$", x))) {
+    } else if (all(grepl(paste0("(?i)\\.(", paste(.PARQUET_EXTENSIONS, collapse = "|"), ")$"), x))) {
         x <- .wrapFile(x, "read_parquet")
     } else if (isSingleString(x) && .isRemotePath(x)) {
             configureCloud(acquireDuckDBConn())
@@ -1246,12 +1246,9 @@ setValidity2("DuckDBTable", function(x) {
                      "Re-run the writer, or delete the marker if the write is ",
                      "known to have completed.")
             }
-            files <- list.files(x, recursive = TRUE)
-            hits <- grepl("(?i)\\.(parquet|pq)$", files)
-            if (any(hits)) {
-                exts <- unique(sub(".*\\.", "", files[hits]))
-                x <- .wrapFile(file.path(.escapeGlob(x), "**", paste0("*.", exts)),
-                               "read_parquet")
+            files <- parquetPartFiles(x)
+            if (length(files)) {
+                x <- .wrapFile(.partGlob(x, files), "read_parquet")
             } else {
                 .stopMissing(x, "has no Parquet files")
             }

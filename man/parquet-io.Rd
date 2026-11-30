@@ -3,6 +3,7 @@
 \name{parquet-io}
 \alias{parquet-io}
 \alias{validateAppendOffset}
+\alias{parquetPartFiles}
 \alias{readParquetSchema}
 \alias{reconcileParquetSchema}
 \alias{checkHiveAppendPartitions}
@@ -24,6 +25,8 @@
 \title{Parquet I/O utilities for the DuckDB package suite}
 \usage{
 validateAppendOffset(offset)
+
+parquetPartFiles(path)
 
 readParquetSchema(path, columns = NULL)
 
@@ -228,6 +231,9 @@ partition columns.}
     \code{compression} and \code{compression_level}: \code{"zstd"} and
     \code{level} when \code{\link[arrow]{codec_is_available}("zstd")} is
     \code{TRUE}, otherwise \code{"snappy"} and \code{NULL}.}
+  \item{\code{parquetPartFiles}}{A character vector of the paths of the
+    part files of a resource, sorted in the C locale, or \code{character(0)}
+    when there are none.}
   \item{\code{readParquetSchema}}{\code{\link[arrow]{Schema}} object.}
   \item{\code{reconcileParquetSchema}}{Named list of resolved
     \code{DataType} objects.}
@@ -318,6 +324,11 @@ arrow::write_parquet(data.frame(x = 1:100L), file.path(path2, "part-0.parquet"))
 splitParquetPart(path2, n_parts = 4L)
 list.files(path2)
 
+dir <- tempfile()
+dir.create(dir)
+arrow::write_parquet(data.frame(x = 1:3), file.path(dir, "part-0.parquet"))
+file.create(file.path(dir, "_SUCCESS"))
+basename(parquetPartFiles(dir))
 }
 \seealso{
 \code{\link[BiocDuckDB]{writeParquet}},
