@@ -51,6 +51,26 @@ supported, since row identity under a real key has no well-defined union
 across tables. (\code{c()} is not currently wired to \code{bindROWS()} for
 this class, unlike \code{rbind()}; use \code{rbind()}.)
 }
+\section{Options}{
+
+\describe{
+  \item{\code{DuckDBDataFrame.max_cells}}{
+    The most values that a call that brings a table into R memory
+    (\code{as.data.frame()}, \code{as.vector()} of a column, and the like)
+    will collect, as a number of values: the rows times the columns that are
+    read. The default is \code{5e8}, which is 4 GB of doubles. A collection
+    of more is refused before it runs, with an error of class
+    \code{duckdbdataframe_too_large} that says how many values it would hold
+    and how to reduce them: select fewer rows or columns, compute in DuckDB
+    (an aggregate, or \code{head()}), or raise the limit. \code{Inf} turns
+    the check off, and a value that is not a single number is an error. The
+    option is read when the collection is made.
+  }
+}
+See \code{\link{DuckDBConnection}} for the options of the DuckDB engine (memory,
+threads, spill directory).
+}
+
 \section{Constructor}{
 
 \describe{

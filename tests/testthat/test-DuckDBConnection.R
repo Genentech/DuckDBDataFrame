@@ -284,3 +284,134 @@ test_that("BIOCDUCKDB_EXTENSION_REPOSITORY is used by loadExtension's INSTALL", 
     expect_type(err, "character")
     expect_match(err, basename(repo), fixed = TRUE)
 })
+
+.setting <- function(conn, k) {
+    DBI::dbGetQuery(conn, sprintf("SELECT current_setting('%s') AS v", k))$v
+}
+
+test_that("a change of an option is applied the next time the connection is asked for", {
+    releaseDuckDBConn()
+    old <- options(DuckDBDataFrame.memory_limit = "512MB")
+    on.exit({ options(old); releaseDuckDBConn() }, add = TRUE)
+    conn <- acquireDuckDBConn()
+    before <- as.character(.setting(conn, "memory_limit"))
+    options(DuckDBDataFrame.memory_limit = "1GB")
+    conn2 <- acquireDuckDBConn()
+    expect_identical(conn2, conn)
+    after <- as.character(.setting(conn, "memory_limit"))
+    expect_false(identical(before, after))
+    expect_match(after, "^(953|954)[.]")          # 1GB is 953.6 MiB in DuckDB
+})
+
+test_that("a setting that is refused is said once, and not at every call", {
+    releaseDuckDBConn()
+    old <- options(DuckDBDataFrame.memory_limit = "512MB")
+    on.exit({ options(old); releaseDuckDBConn() }, add = TRUE)
+    acquireDuckDBConn()
+    options(DuckDBDataFrame.memory_limit = "garbage")
+    expect_warning(acquireDuckDBConn(), class = "duckdbdataframe_config_warning")
+    expect_no_warning(acquireDuckDBConn())
+    expect_no_warning(acquireDuckDBConn())
+})
+
+test_that("a connection that is released is configured again from the options", {
+    releaseDuckDBConn()
+    old <- options(DuckDBDataFrame.memory_limit = "512MB")
+    on.exit({ options(old); releaseDuckDBConn() }, add = TRUE)
+    conn <- acquireDuckDBConn()
+    first <- as.character(.setting(conn, "memory_limit"))
+    releaseDuckDBConn()
+    conn2 <- acquireDuckDBConn()
+    expect_identical(as.character(.setting(conn2, "memory_limit")), first)
+})
+
+.restore_env <- function(name, old) {
+    if (is.na(old)) Sys.unsetenv(name) else do.call(Sys.setenv, setNames(list(old), name))
+}
+
+test_that("the spill directory is the option, then SLURM_TMPDIR, then the cache of the user", {
+    cands <- DuckDBDataFrame:::.spillCandidates
+    old_opt <- options(DuckDBDataFrame.temp_directory = NULL)
+    old_env <- Sys.getenv("BIOCDUCKDB_TEMP_DIRECTORY", unset = NA)
+    old_slurm <- Sys.getenv("SLURM_TMPDIR", unset = NA)
+    on.exit({
+        options(old_opt)
+        .restore_env("BIOCDUCKDB_TEMP_DIRECTORY", old_env)
+        .restore_env("SLURM_TMPDIR", old_slurm)
+    }, add = TRUE)
+    Sys.unsetenv("BIOCDUCKDB_TEMP_DIRECTORY")
+    Sys.unsetenv("SLURM_TMPDIR")
+    expect_identical(names(cands()), "the user cache")
+    expect_match(cands()[[1L]], "DuckDBDataFrame.*temp$")
+
+    Sys.setenv(SLURM_TMPDIR = "/scratch/job1")
+    expect_identical(names(cands()), c("SLURM_TMPDIR", "the user cache"))
+    expect_identical(cands()[["SLURM_TMPDIR"]], file.path("/scratch/job1", "DuckDBDataFrame-spill"))
+
+    Sys.setenv(BIOCDUCKDB_TEMP_DIRECTORY = "/chosen")
+    expect_identical(names(cands()), c("the temp_directory setting", "SLURM_TMPDIR", "the user cache"))
+    expect_identical(cands()[[1L]], "/chosen")
+    options(DuckDBDataFrame.temp_directory = "/option")
+    expect_identical(cands()[[1L]], "/option")
+})
+
+test_that("the connection spills to SLURM_TMPDIR when the job has one", {
+    scratch <- tempfile("slurm")
+    dir.create(scratch)
+    old_opt <- options(DuckDBDataFrame.temp_directory = NULL)
+    old_env <- Sys.getenv("BIOCDUCKDB_TEMP_DIRECTORY", unset = NA)
+    old_slurm <- Sys.getenv("SLURM_TMPDIR", unset = NA)
+    on.exit({
+        options(old_opt)
+        .restore_env("BIOCDUCKDB_TEMP_DIRECTORY", old_env)
+        .restore_env("SLURM_TMPDIR", old_slurm)
+        releaseDuckDBConn()
+        unlink(scratch, recursive = TRUE)
+    }, add = TRUE)
+    Sys.unsetenv("BIOCDUCKDB_TEMP_DIRECTORY")
+    Sys.setenv(SLURM_TMPDIR = scratch)
+    releaseDuckDBConn()
+    conn <- acquireDuckDBConn()
+    td <- as.character(.setting(conn, "temp_directory"))
+    expect_match(td, "DuckDBDataFrame-spill", fixed = TRUE)
+    expect_true(dir.exists(file.path(scratch, "DuckDBDataFrame-spill")))
+    # and a change of the variable is the next connection's, as an option is
+    other <- tempfile("slurm2")
+    dir.create(other)
+    on.exit(unlink(other, recursive = TRUE), add = TRUE)
+    Sys.setenv(SLURM_TMPDIR = other)
+    expect_no_error(suppressWarnings(acquireDuckDBConn()))
+})
+
+test_that("a directory that cannot be spilled to is said and passed over", {
+    problem <- DuckDBDataFrame:::.spillProblem
+    f <- tempfile()
+    writeLines("x", f)
+    on.exit(unlink(f), add = TRUE)
+    expect_match(problem(f), "not a directory")
+    expect_match(problem(file.path(f, "sub")), "not a directory")
+    ok <- tempfile("spill")
+    on.exit(unlink(ok, recursive = TRUE), add = TRUE)
+    expect_null(problem(file.path(ok, "a", "b")))
+    expect_true(dir.exists(file.path(ok, "a", "b")))
+
+    # the first usable candidate is the one that is returned, and the others are warned of
+    old_opt <- options(DuckDBDataFrame.temp_directory = file.path(f, "sub"))
+    old_slurm <- Sys.getenv("SLURM_TMPDIR", unset = NA)
+    old_env <- Sys.getenv("BIOCDUCKDB_TEMP_DIRECTORY", unset = NA)
+    on.exit({
+        options(old_opt)
+        .restore_env("SLURM_TMPDIR", old_slurm)
+        .restore_env("BIOCDUCKDB_TEMP_DIRECTORY", old_env)
+    }, add = TRUE)
+    Sys.unsetenv("BIOCDUCKDB_TEMP_DIRECTORY")
+    Sys.setenv(SLURM_TMPDIR = ok)
+    w <- NULL
+    chosen <- withCallingHandlers(
+        DuckDBDataFrame:::.spillDirectory(),
+        warning = function(cnd) { w <<- cnd; invokeRestart("muffleWarning") })
+    expect_identical(chosen, file.path(ok, "DuckDBDataFrame-spill"))
+    expect_s3_class(w, "duckdbdataframe_config_warning")
+    expect_match(conditionMessage(w), "does not spill to")
+    expect_match(conditionMessage(w), "the temp_directory setting", fixed = TRUE)
+})

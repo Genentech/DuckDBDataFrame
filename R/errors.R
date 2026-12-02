@@ -59,15 +59,16 @@ redactSecrets <- function(text) {
     list(message = short, type = if (is.na(type) || !nzchar(type)) NULL else tolower(type))
 }
 
-# Run 'expr', and turn an error of DuckDB into a condition of class
-# "duckdbdataframe_error" (and "duckdb_<type>", as "duckdb_out_of_range") that
-# says what was being done and why it failed, without the query. Errors of R
-# that are not from DuckDB, and the conditions of this package, pass through.
+.isSuiteCondition <- function(e) {
+    any(grepl("^(duckdbdataframe|duckdbarray|duckdbspatial|duckdbgranges|biocduckdb|mase)_",
+              class(e)))
+}
+
 .withDuckDBError <- function(expr, action) {
     withCallingHandlers(
         expr,
         error = function(e) {
-            if (inherits(e, "duckdbdataframe_error"))
+            if (.isSuiteCondition(e))
                 return()
             text <- paste(conditionMessage(e), paste(class(e), collapse = " "))
             if (!grepl("duckdb|dbplyr|Failed to collect|Error type:|Binder Error|Conversion Error|Out of Range|Invalid Input|Catalog Error|Parser Error|IO Error|Out of Memory",

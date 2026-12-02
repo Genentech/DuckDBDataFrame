@@ -105,3 +105,24 @@ test_that("the conditions of the package are made in one place", {
                   warning = function(w) w)
     expect_identical(class(w), c("duckdbdataframe_w", "warning", "condition"))
 })
+
+test_that("an error that another package of the suite raised is not taken for an error of DuckDB", {
+    # "duckdb" is in the name of every class of the suite, and in the words of many
+    # messages, which is what made a classed error of BiocDuckDB come out of the
+    # wrapper as "DuckDB could not read" with the class of this package
+    for (cls in c("biocduckdb_argument_error", "duckdbarray_unsupported", "mase_error",
+                  "duckdbspatial_error", "duckdbgranges_error", "duckdbdataframe_x")) {
+        cond <- structure(class = c(cls, "error", "condition"),
+                          list(message = "the duckdb file is not what it says", call = NULL))
+        err <- tryCatch(DuckDBDataFrame:::.withDuckDBError(stop(cond), "read"),
+                        error = function(e) e)
+        expect_identical(class(err)[1L], cls, info = cls)
+        expect_identical(conditionMessage(err), "the duckdb file is not what it says", info = cls)
+        expect_null(err$parent)
+    }
+    # an error of the engine is still taken
+    err <- tryCatch(DuckDBDataFrame:::.withDuckDBError(
+        stop("Conversion Error: duckdb could not cast"), "read"), error = function(e) e)
+    expect_s3_class(err, "duckdbdataframe_error")
+    expect_match(conditionMessage(err), "^DuckDB could not read: ")
+})
