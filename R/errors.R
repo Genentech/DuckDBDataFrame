@@ -82,27 +82,79 @@ redactSecrets <- function(text) {
         })
 }
 
+.maxValuesInfo <- function() {
+    limit <- getOption("DuckDBDataFrame.max_values")
+    if (!is.null(limit)) {
+        if (!is.numeric(limit) || length(limit) != 1L || is.na(limit))
+            stop("option 'DuckDBDataFrame.max_values' must be a single number")
+        return(list(limit = limit, source = "option"))
+    }
+    budget <- .rBudgetBytes()
+    if (is.null(budget))
+        return(list(limit = .FALLBACK_MAX_VALUES, source = "fallback"))
+    list(limit = .defaultMaxValues(), source = "derived",
+         ceiling = .memoryCeilingBytes())
+}
+
+.maxValuesSourceText <- function(info) {
+    switch(info[["source"]],
+           option   = "options(DuckDBDataFrame.max_values)",
+           derived  = sprintf("a quarter of the %.1f GB of memory that this session can use",
+                              info[["ceiling"]] / 2^30),
+           fallback = "the default, since the memory of this machine could not be detected")
+}
+
+#' The Limit on Values Collected into R
+#'
+#' @description
+#' The most values that a call which brings a table or an array into R memory
+#' (\code{as.data.frame()}, \code{as.vector()} of a column, \code{as.matrix()} of
+#' an array) will collect. A larger call is refused before it runs.
+#'
+#' @details
+#' \code{options(DuckDBDataFrame.max_values = n)} sets it, and \code{Inf} turns the
+#' check off. Without the option it is a quarter of the memory that the session can
+#' use (the most restrictive of the SLURM allocation, the cgroup limit and physical
+#' RAM), as a number of doubles, so a job with 64 GB allows 2e9 values and a job
+#' with 4 GB allows 1.3e8. Where that memory cannot be detected (for example on
+#' macOS) it is \code{5e8}, which is 4 GB of doubles. DuckDB's own memory limit is
+#' 80\% of the same memory, and spills to disk past it; the two are shares of one
+#' memory, and DuckDB's is a limit and not a reservation.
+#'
+#' @return A single number.
+#'
+#' @seealso \code{\link{DuckDBConnection}} for the memory limit of the DuckDB engine.
+#'
+#' @examples
+#' maxValues()
+#' old <- options(DuckDBDataFrame.max_values = 1e6)
+#' maxValues()
+#' options(old)
+#'
+#' @export
+maxValues <- function() {
+    .maxValuesInfo()[["limit"]]
+}
+
 # The number of values that a collection of 'n' rows of 'x' holds is checked
-# against a limit, so that an object that does not fit in memory is refused
-# with a message and not by the operating system. The limit is a number of
-# values, 5e8 (4 GB of doubles) unless options(DuckDBDataFrame.max_cells) says
-# otherwise, and Inf turns the check off.
+# against the limit, so that an object that does not fit in memory is refused
+# with a message and not by the operating system.
 .checkCollectSize <- function(x, n) {
-    limit <- getOption("DuckDBDataFrame.max_cells", 5e8)
-    if (!is.numeric(limit) || length(limit) != 1L || is.na(limit))
-        stop("option 'DuckDBDataFrame.max_cells' must be a single number")
-    cells <- as.numeric(n) * (length(x@datacols) + length(x@keycols))
-    if (cells > limit) {
+    info <- .maxValuesInfo()
+    limit <- info[["limit"]]
+    values <- as.numeric(n) * (length(x@datacols) + length(x@keycols))
+    if (values > limit) {
         .stopClassed("duckdbdataframe_too_large", sprintf(
             paste0("collecting %s rows of %d columns would put %s values in memory, ",
-                   "about %.1f GB, and the limit is %s. Select fewer rows or columns, ",
+                   "about %.1f GB, and the limit is %s (%s). Select fewer rows or columns, ",
                    "compute in DuckDB (an aggregate, or head()), or raise the limit with ",
-                   "options(DuckDBDataFrame.max_cells = ...)."),
+                   "options(DuckDBDataFrame.max_values = ...)."),
             format(n, big.mark = ",", scientific = FALSE),
             length(x@datacols) + length(x@keycols),
-            format(cells, big.mark = ",", scientific = FALSE),
-            cells * 8 / 2^30,
-            format(limit, big.mark = ",", scientific = FALSE)))
+            format(values, big.mark = ",", scientific = FALSE),
+            values * 8 / 2^30,
+            format(limit, big.mark = ",", scientific = FALSE),
+            .maxValuesSourceText(info)))
     }
     invisible(x)
 }

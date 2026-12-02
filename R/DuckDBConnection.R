@@ -365,20 +365,36 @@ setExtensionDirectory <- function(conn) {
     b
 }
 
-# Default DuckDB memory_limit when the user has not configured one: 80% of the
-# most-restrictive detected ceiling (SLURM allocation, cgroup limit, physical
-# RAM), as a DuckDB byte size (e.g. "51539607552B"). NULL when nothing can be
-# detected (e.g. macOS), leaving DuckDB's own default in place. The 80% leaves
-# headroom for R and the driver so a large aggregation spills within the job's
-# allocation instead of over-committing against a cgroup cap the DuckDB default
-# (80% of *physical* RAM) ignores.
+# Default DuckDB memory_limit when the user has not configured one
 .defaultMemoryLimit <- function() {
-    caps <- c(.slurmMemoryBytes(), .cgroupMemoryBytes(), .physicalMemoryBytes())
-    caps <- caps[!is.na(caps) & caps > 0]
-    if (!length(caps)) {
+    ceiling <- .memoryCeilingBytes()
+    if (is.null(ceiling)) {
         return(NULL)
     }
-    sprintf("%.0fB", floor(min(caps) * 0.8))
+    sprintf("%.0fB", floor(ceiling * 0.8))
+}
+
+# The memory that this session can use
+.memoryCeilingBytes <- function() {
+    caps <- c(.slurmMemoryBytes(), .cgroupMemoryBytes(), .physicalMemoryBytes())
+    caps <- caps[!is.na(caps) & caps > 0]
+    if (!length(caps)) NULL else min(caps)
+}
+
+# What R may hold of what a call collects, as a fraction of the ceiling
+.R_BUDGET_FRACTION <- 0.25
+
+.rBudgetBytes <- function() {
+    ceiling <- .memoryCeilingBytes()
+    if (is.null(ceiling)) NULL else floor(ceiling * .R_BUDGET_FRACTION)
+}
+
+# The limit on values collected into R when no option sets it
+.FALLBACK_MAX_VALUES <- 5e8
+
+.defaultMaxValues <- function() {
+    budget <- .rBudgetBytes()
+    if (is.null(budget)) .FALLBACK_MAX_VALUES else max(1, floor(budget / 8))
 }
 
 # CPU count from an explicit SLURM allocation (per-task, else per-node). NULL

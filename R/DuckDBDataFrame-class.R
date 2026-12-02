@@ -273,6 +273,10 @@ setReplaceMethod("rownames", "DuckDBDataFrame", function(x, value) {
     if (has_row_number(x)) {
         stop("cannot replace row numbers with rownames")
     }
+    if (is.null(value)) {
+        keycols <- lapply(x@keycols, function(k) setNames(k, rep(NA_character_, length(k))))
+        return(replaceSlots(x, keycols = keycols, check = FALSE))
+    }
     keydimnames(x) <- list(value)
     x
 })
@@ -665,10 +669,14 @@ function(x, row.names = NULL, optional = FALSE, ...) {
         rownames(df) <- rnames
 
         cols <- seq_along(x@datacols)
-        if (!has_row_number(x) && .storedKeysBijective(rownames(x), rnames)) {
-            df <- df[match(rownames(x), rnames), cols, drop = FALSE]
+        stored <- if (has_row_number(x)) NULL else keydimnames(x)[[1L]]
+        if (!has_row_number(x) && .storedKeysBijective(stored, rnames)) {
+            df <- df[match(stored, rnames), cols, drop = FALSE]
         } else {
             df <- df[, cols, drop = FALSE]
+        }
+        if (!has_row_number(x) && .isUnlabeledKey(x@keycols[[1L]])) {
+            rownames(df) <- NULL
         }
 
         # Downcast 64-bit to 32-bit integer where every value fits

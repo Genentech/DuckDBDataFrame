@@ -38,9 +38,11 @@ parity_cases <- c(
          .math("acos", "unit"), .math("asin", "unit"), .math("atanh", "unit"),
          .math("asinh"), .math("acosh", "ge1"),
          .math("gamma", "positive"), .math("lgamma", "positive")),
-    # Math members that the methods do not have are refused, not guessed
+    # Math members that the methods do not have are refused, not guessed. cumvar()
+    # is a member of the group from R 4.7, so a row for it is there only where R has it.
     lapply(c("cummax", "cummin", "cumprod", "cumsum", "cospi", "sinpi", "tanpi",
-             "digamma", "trigamma"),
+             "digamma", "trigamma",
+             if (exists("cumvar", envir = baseenv(), inherits = FALSE)) "cumvar"),
            function(fun) .math(fun, "positive", expect = "error")),
     list(.case("log base", "log", function(x, y) log(x, 3), "positive"),
          .case("log base 2", "log", function(x, y) log(x, 2), "positive"),

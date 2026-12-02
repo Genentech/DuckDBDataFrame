@@ -282,7 +282,8 @@ setMethod("as.list", "DuckDBAtomicList", function(x, use.names = TRUE) {
     names <- .map_keycol_names(x@table@keycols[[1L]], df[[2L]])
     result <- setNames(df[[1L]], names)
     if (!has_row_number(x@table)) {
-        result <- .reindexByStoredKeys(result, rownames(x@table))
+        result <- .reindexByStoredKeys(result, keydimnames(x@table)[[1L]])
+        if (.isUnlabeledKey(x@table@keycols[[1L]])) names(result) <- NULL
     }
 
     if (!use.names) {

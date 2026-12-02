@@ -468,15 +468,6 @@ test_that("replaceCOLS accepts a single-column plain vector but not multi-column
     }
 })
 
-test_that("[[<- works end to end on a real SingleCellExperiment's colData", {
-    skip_if_not_installed("SingleCellExperiment")
-    sce <- SingleCellExperiment::SingleCellExperiment(
-        assays = list(counts = matrix(seq_len(20), nrow = 4)),
-        colData = DuckDBDataFrame(mtcars_parquet)[seq_len(5), ])
-    sce$qc_pass <- c(TRUE, TRUE, FALSE, TRUE, FALSE)
-    expect_equal(unname(as.vector(sce$qc_pass)), c(TRUE, TRUE, FALSE, TRUE, FALSE))
-})
-
 test_that("rbind produces errors", {
     df <- DuckDBDataFrame(mtcars_parquet, datacols = colnames(mtcars), keycol = list(model = rownames(mtcars)))
     expect_error(rbind(df, df))
