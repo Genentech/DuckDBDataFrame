@@ -282,7 +282,8 @@ setMethod("as.vector", "DuckDBColumn", function(x, mode = "any") {
     names <- .map_keycol_names(x@table@keycols[[1L]], df[[2L]])
     vec <- setNames(df[[1L]], names)
     if (!has_row_number(x@table)) {
-        vec <- .reindexByStoredKeys(vec, rownames(x@table))
+        vec <- .reindexByStoredKeys(vec, keydimnames(x@table)[[1L]])
+        if (.isUnlabeledKey(x@table@keycols[[1L]])) names(vec) <- NULL
     }
 
     # Restore a factor column recorded in the schema (no-op when none). factor()

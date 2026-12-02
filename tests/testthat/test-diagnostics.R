@@ -45,7 +45,7 @@ test_that("a failed write is a classed condition as well", {
 test_that("a collection of too many values is refused before it is run", {
     d <- .diag_table()
     on.exit(unlink(d$path))
-    old <- options(DuckDBDataFrame.max_cells = 5)
+    old <- options(DuckDBDataFrame.max_values = 5)
     on.exit(options(old), add = TRUE)
     err <- tryCatch(as.data.frame(d$table), error = function(e) e)
     expect_s3_class(err, "duckdbdataframe_too_large")
@@ -57,11 +57,11 @@ test_that("a collection of too many values is refused before it is run", {
                                     error = function(e) e))[1L],
                      "duckdbdataframe_too_large")
     expect_match(conditionMessage(err), "3 rows of 3 columns would put 9 values in memory")
-    expect_match(conditionMessage(err), "DuckDBDataFrame.max_cells")
+    expect_match(conditionMessage(err), "DuckDBDataFrame.max_values")
     expect_s3_class(as.data.frame(head(d$table, 1L)), "data.frame")
-    options(DuckDBDataFrame.max_cells = Inf)
+    options(DuckDBDataFrame.max_values = Inf)
     expect_identical(nrow(as.data.frame(d$table)), 3L)
-    options(DuckDBDataFrame.max_cells = "many")
+    options(DuckDBDataFrame.max_values = "many")
     expect_error(as.data.frame(d$table), "single number")
 })
 

@@ -17,17 +17,19 @@
 #'
 #' @section Options:
 #' \describe{
-#'   \item{\code{DuckDBDataFrame.max_cells}}{
+#'   \item{\code{DuckDBDataFrame.max_values}}{
 #'     The most values that a call that brings a table into R memory
 #'     (\code{as.data.frame()}, \code{as.vector()} of a column, and the like)
 #'     will collect, as a number of values: the rows times the columns that are
-#'     read. The default is \code{5e8}, which is 4 GB of doubles. A collection
-#'     of more is refused before it runs, with an error of class
-#'     \code{duckdbdataframe_too_large} that says how many values it would hold
-#'     and how to reduce them: select fewer rows or columns, compute in DuckDB
-#'     (an aggregate, or \code{head()}), or raise the limit. \code{Inf} turns
-#'     the check off, and a value that is not a single number is an error. The
-#'     option is read when the collection is made.
+#'     read. Without the option it is a quarter of the memory that the session
+#'     can use, as a number of doubles (see \code{\link{maxValues}}), and
+#'     \code{5e8}, which is 4 GB of doubles, where that memory cannot be
+#'     detected. A collection of more is refused before it runs, with an error
+#'     of class \code{duckdbdataframe_too_large} that says how many values it
+#'     would hold and how to reduce them: select fewer rows or columns, compute
+#'     in DuckDB (an aggregate, or \code{head()}), or raise the limit.
+#'     \code{Inf} turns the check off, and a value that is not a single number
+#'     is an error. The option is read when the collection is made.
 #'   }
 #' }
 #' See \code{\link{DuckDBConnection}} for the options of the DuckDB engine (memory,
@@ -545,10 +547,18 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
     conn
 }
 
+.isUnlabeledKey <- function(keycol) {
+    length(keycol) > 0L && !is.null(names(keycol)) && all(is.na(names(keycol)))
+}
+
+.hasKeyLabels <- function(keycol) {
+    !is.null(names(keycol)) && !.isUnlabeledKey(keycol)
+}
+
 # Map database keycol values to potentially aliased R rownames
 #' @importFrom stats setNames
 .map_keycol_names <- function(keycol, values) {
-    if (is.null(names(keycol))) {
+    if (!.hasKeyLabels(keycol)) {
         values
     } else {
         mapping <- setNames(names(keycol), keycol)
@@ -788,7 +798,7 @@ setMethod("keydimnames", "DuckDBTable", function(x) {
     if (has_row_number(x)) {
         list(as.character(pull(select(x@conn, !!as.name(names(x@keycols))))))
     } else {
-        lapply(x@keycols, function(y) names(y) %||% as.character(y))
+        lapply(x@keycols, function(y) if (.hasKeyLabels(y)) names(y) else as.character(y))
     }
 })
 
@@ -822,7 +832,7 @@ setMethod("rownames", "DuckDBTable", function(x, do.NULL = TRUE, prefix = "row")
     if (length(x@conn) == 0L) {
         NULL
     } else if (length(x@keycols) == 1L) {
-        keydimnames(x)[[1L]]
+        if (.isUnlabeledKey(x@keycols[[1L]])) NULL else keydimnames(x)[[1L]]
     } else {
         stop("rownames is not supported for multi-dimensional keys")
     }
@@ -1554,7 +1564,7 @@ all.equal.DuckDBTable <- function(target, current, check.datacols = FALSE, ...) 
                  "no row names, so use a numeric or logical 'i'")
         }
         kk <- x@keycols[[k]]
-        pos <- match(sub, if (is.null(names(kk))) kk else names(kk))
+        pos <- match(sub, if (.hasKeyLabels(kk)) names(kk) else kk)
         if (anyNA(pos)) {
             stop("subscript contains invalid names: ",
                  paste0("'", utils::head(sub[is.na(pos)], 3L), "'",

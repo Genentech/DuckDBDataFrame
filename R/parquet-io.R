@@ -681,7 +681,7 @@ function(query_sql, target_path, order_cols = NULL, partition_by = NULL,
 .hasKeyAlias <- function(x, key_src) {
     if (has_row_number(x) || length(x@keycols) != 1L)
         return(FALSE)
-    identical(names(x@keycols)[1L], key_src) && !is.null(names(x@keycols[[1L]]))
+    identical(names(x@keycols)[1L], key_src) && .hasKeyLabels(x@keycols[[1L]])
 }
 
 #' @importFrom dplyr copy_to inner_join select

@@ -1,3 +1,42 @@
+# DuckDBDataFrame 1.0.7
+
+## New features
+
+- `rownames(x) <- NULL` on a `DuckDBDataFrame` with stored integer keys drops the
+  labels and keeps the keys: `rownames(x)` is `NULL`, `as.data.frame(x)` has the
+  automatic row names of any data frame, and the rows are still found by their
+  keys (`x[c(3, 1), ]`, `x["2", ]` for the key 2). It did nothing before. This is
+  what a metadata table of a `Vector` has to be: S4Vectors strips the row names of
+  the table it is given, and GenomicRanges refuses one that has them, so a
+  `SingleCellExperiment` whose row data is a lazy table could not be subset by
+  rows (`sce[1:5, ]` stopped with "'mcols(x)' cannot have row names"). A table that
+  was not unlabeled is as it was, and a table keyed by row number still refuses
+  `rownames<-`.
+- The limit on values that a call collects into R, `maxValues()`, is a quarter of
+  the memory that the session can use, as a number of doubles, when
+  `options(DuckDBDataFrame.max_values)` is not set: the most restrictive of the
+  SLURM allocation, the cgroup limit and physical RAM, as the DuckDB memory
+  limit is derived. A job with 64 GB allows 2e9 values and one with 4 GB allows
+  1.3e8, where every session had 5e8. Where the memory cannot be detected (macOS)
+  it is 5e8 as before, and the option still wins. The refusal says where the
+  limit came from.
+
+## Renamed
+
+- `options(DuckDBDataFrame.max_cells)` is `options(DuckDBDataFrame.max_values)`.
+  "Cells" is a column of a single-cell matrix, and the limit is on the values of
+  a collection (rows times columns), as the refusal always said. The old name is
+  not read and there is no alias: a script that sets `max_cells` has no limit set
+  and gets the default, so search for it.
+
+## Tests
+
+- The parity matrix has a row for `cumvar()`, a member of the `Math` group in
+  R-devel (R 4.7) that the methods refuse like `cumsum()`, so that the check that
+  every member of a group has a row passes there.
+- The test of `[[<-` on the `colData` of a `SingleCellExperiment` is in BiocDuckDB,
+  which depends on SingleCellExperiment. DuckDBDataFrame does not.
+
 # DuckDBDataFrame 1.0.6
 
 ## Bug fixes
