@@ -415,7 +415,7 @@ setReplaceMethod("[[", "DuckDBDataFrame", function(x, i, j, ..., value) {
             }
             target <- if (is.character(i2)) i2 else names(x@datacols)[i2]
             key_col <- names(x@keycols)[1L]
-            key_values <- if (has_row_number(x)) .canonical_row_number_values(rownames(x)) else rownames(x)
+            key_values <- .currentKeyValues(x)
             plain_value <- if (is.factor(value)) as.character(value) else value
             injected <- .inject_vector(tblconn(x, select = FALSE), key_col, key_values,
                                        plain_value)
@@ -511,7 +511,7 @@ setMethod("replaceCOLS", "DuckDBDataFrame", function(x, i, value) {
         }
         target <- if (is.character(i)) i else names(x@datacols)[i2]
         key_col <- names(x@keycols)[1L]
-        key_values <- if (has_row_number(x)) .canonical_row_number_values(rownames(x)) else rownames(x)
+        key_values <- .currentKeyValues(x)
         plain_value <- if (is.factor(value)) as.character(value) else value
         injected <- .inject_vector(tblconn(x, select = FALSE), key_col, key_values,
                                    plain_value)

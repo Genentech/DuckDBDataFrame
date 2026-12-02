@@ -1,6 +1,6 @@
 Package: DuckDBDataFrame
-Version: 1.1.5
-Date: 2026-11-30
+Version: 1.1.6
+Date: 2026-12-01
 Title: DuckDB-Backed DataFrame and Table Structures
 Description:
     Provides DuckDB-backed implementations of core tabular data structures
@@ -74,4 +74,4 @@ Collate:
     'errors.R'
     'parquet-io-cluster.R'
     'parquet-io.R'
-Config/roxygen2/version: 8.1.1
+Config/roxygen2/version: 8.1.2

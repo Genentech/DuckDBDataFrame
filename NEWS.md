@@ -1,3 +1,47 @@
+# DuckDBDataFrame 1.1.6
+
+## Bug fixes
+
+- Adding a column to a table whose key has labels failed when the column was
+  read: `x$n <- 1:3`, `x[["n"]] <- v` and `x[, "n"] <- v`, then `colData(x)` or
+  `x$n`, stopped with "Conversion Error: Could not convert string 'c1' to UINT8".
+  This is the feature and the sample table of every package that `readParquet()`
+  reads, whose keys are the integers 1 to n with the names of the rows as their
+  names. A value for each row is joined to the key column, and it was joined with
+  the row names, which are the labels, where the column holds the integers. It is
+  joined to the values of the key now, in the order of the rows, so a subset that
+  reorders the rows takes a value for each row in its new order. A table with
+  keys that have no labels, or with string keys, was not affected.
+- An error that another package of the suite raised was taken for an error of
+  DuckDB when it passed through `.withDuckDBError()`: "duckdb" is in every class
+  of the suite and in many messages, so it came out as a `duckdbdataframe_error`
+  that said "DuckDB could not read: ...", with its own class and message lost. A
+  condition whose class begins with `duckdbdataframe_`, `duckdbarray_`,
+  `duckdbspatial_`, `duckdbgranges_`, `biocduckdb_` or `mase_` passes through as it
+  was raised.
+- A change of `DuckDBDataFrame.memory_limit`, `.threads`, `.temp_directory`,
+  `.preserve_insertion_order` or their environment variables after the
+  connection was made did nothing until `configureOutOfCore()` was called by hand.
+  The next `acquireDuckDBConn()` applies it. A value that DuckDB refuses is a
+  warning of class `duckdbdataframe_config_warning`, once and not at every call.
+
+## Changes
+
+- The spill directory is `$SLURM_TMPDIR/DuckDBDataFrame-spill` when the job has a
+  `SLURM_TMPDIR` and no option or variable gives one, where it was always under the
+  home directory, whose quota a large spill can exceed. A directory is made private
+  to the user and is used only if it is a directory, can be written and belongs
+  to the user; one that is not usable is a warning and the next is tried. The
+  cache of the user is the last. `/tmp` is not a candidate, for the reason that
+  the documentation gives.
+
+## Documentation
+
+- `DuckDBDataFrame.max_cells` has an entry in the help of `DuckDBTable`, with
+  its default, what it refuses and how to raise it. It had none.
+- `?DuckDBConnection` says that a change of an option is applied by the next
+  `acquireDuckDBConn()`, and gives the order of the spill directories.
+
 # DuckDBDataFrame 1.1.5
 
 ## New features

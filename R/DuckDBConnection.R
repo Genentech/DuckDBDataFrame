@@ -64,10 +64,13 @@ reg.finalizer(.duckdb, function(env) {
 #' ensure their required extension (\code{"spatial"}) is available.
 #'
 #' \code{configureOutOfCore} is called automatically by \code{acquireDuckDBConn}
-#' when the shared connection is first created; call it again (on
-#' \code{acquireDuckDBConn()}) after changing an option to re-apply. Each
-#' setting is read from an R option first, then an environment variable, and
-#' left at the DuckDB default when neither is set:
+#' when the shared connection is first created, and again the next time that the
+#' connection is asked for after one of these options or variables changed, so
+#' \code{options(DuckDBDataFrame.memory_limit = "8GB")} takes effect without a
+#' call. A setting that DuckDB refuses once it is in use (a new spill directory
+#' after a spill) is a warning of class \code{duckdbdataframe_config_warning}.
+#' Each setting is read from an R option first, then an environment variable,
+#' and left at the DuckDB default when neither is set:
 #' \tabular{lll}{
 #'   \strong{Setting} \tab \strong{Option} \tab \strong{Environment variable}
 #'   \cr memory limit \tab \code{DuckDBDataFrame.memory_limit} \tab
@@ -85,12 +88,19 @@ reg.finalizer(.duckdb, function(env) {
 #' export where order is not significant.
 #'
 #' The spill \code{temp_directory} is always set and created (recursively): when
-#' neither the option nor the environment variable is given it defaults to a
-#' \code{temp} subdirectory of \code{R_user_dir("DuckDBDataFrame", "cache")}
-#' rather than DuckDB's default under the R session tempdir, which on batch
-#' schedulers (e.g. SLURM's per-job \code{/tmp}) can be small or cleaned
-#' mid-session and make a spill fail to create its directory. Point
-#' \code{BIOCDUCKDB_TEMP_DIRECTORY} at roomy scratch for large out-of-core sorts.
+#' neither the option nor the environment variable is given it is a
+#' \code{DuckDBDataFrame-spill} subdirectory of \code{$SLURM_TMPDIR}, the
+#' node-local scratch that SLURM allocates to a job, when that is set, and
+#' otherwise a \code{temp} subdirectory of
+#' \code{R_user_dir("DuckDBDataFrame", "cache")}. Both are preferred to DuckDB's
+#' default under the R session tempdir, which on batch schedulers (e.g. SLURM's
+#' per-job \code{/tmp}) can be small or cleaned mid-session and make a spill
+#' fail to create its directory, and the second is under the home directory,
+#' which can have a quota that a large spill exceeds: point
+#' \code{BIOCDUCKDB_TEMP_DIRECTORY} at roomy scratch for large out-of-core
+#' sorts. A directory is made private to the user and is used only if it is a
+#' directory, can be written, and belongs to the user; a directory that is not
+#' usable is a warning and the next one is tried.
 #'
 #' The \code{memory_limit} likewise gets a package default when unset: 80\% of
 #' the most-restrictive detected ceiling -- an explicit SLURM allocation
@@ -434,6 +444,61 @@ setExtensionDirectory <- function(conn) {
     max(1L, min(caps))
 }
 
+#' @importFrom tools R_user_dir
+.spillCandidates <- function() {
+    cands <- list()
+    explicit <- .outOfCoreSetting("DuckDBDataFrame.temp_directory", "BIOCDUCKDB_TEMP_DIRECTORY")
+    if (!is.null(explicit)) {
+        cands[["the temp_directory setting"]] <- explicit
+    }
+    slurm <- Sys.getenv("SLURM_TMPDIR", unset = "")
+    if (nzchar(slurm)) {
+        cands[["SLURM_TMPDIR"]] <- file.path(slurm, "DuckDBDataFrame-spill")
+    }
+    cands[["the user cache"]] <- file.path(R_user_dir("DuckDBDataFrame", which = "cache"), "temp")
+    cands
+}
+
+.spillProblem <- function(path) {
+    dir.create(path, recursive = TRUE, showWarnings = FALSE, mode = "0700")
+    info <- file.info(path, extra_cols = TRUE)
+    if (!isTRUE(info[["isdir"]])) {
+        return("it is not a directory and could not be made")
+    }
+    if (file.access(path, 2L) != 0L) {
+        return("it cannot be written")
+    }
+    owner <- info[["uname"]]
+    me <- Sys.info()[["effective_user"]]
+    if (.Platform$OS.type == "unix" && !is.null(owner) && !is.na(owner) &&
+        !is.null(me) && !identical(unname(owner), unname(me))) {
+        return(sprintf("it belongs to '%s' and not to '%s'", owner, me))
+    }
+    NULL
+}
+
+.spillDirectory <- function() {
+    cands <- .spillCandidates()
+    for (nm in names(cands)) {
+        problem <- .spillProblem(cands[[nm]])
+        if (is.null(problem)) {
+            return(cands[[nm]])
+        }
+        .warnClassed("duckdbdataframe_config_warning", sprintf(
+            "DuckDB does not spill to '%s', %s: %s", cands[[nm]], nm, problem))
+    }
+    NULL
+}
+
+.outOfCoreSignature <- function() {
+    list(memory_limit = .outOfCoreSetting("DuckDBDataFrame.memory_limit", "BIOCDUCKDB_MEMORY_LIMIT"),
+         temp_directory = .outOfCoreSetting("DuckDBDataFrame.temp_directory", "BIOCDUCKDB_TEMP_DIRECTORY"),
+         threads = .outOfCoreSetting("DuckDBDataFrame.threads", "BIOCDUCKDB_THREADS"),
+         preserve_insertion_order = .outOfCoreSetting("DuckDBDataFrame.preserve_insertion_order",
+                                                      "BIOCDUCKDB_PRESERVE_INSERTION_ORDER"),
+         slurm_tmpdir = Sys.getenv("SLURM_TMPDIR", unset = ""))
+}
+
 #' @export
 #' @importFrom DBI dbExecute
 #' @rdname DuckDBConnection
@@ -445,12 +510,10 @@ configureOutOfCore <- function(conn) {
     if (!is.null(ml)) {
         .setDuckDBOption(conn, "memory_limit", ml)
     }
-    td <- .outOfCoreSetting("DuckDBDataFrame.temp_directory", "BIOCDUCKDB_TEMP_DIRECTORY")
-    if (is.null(td)) {
-        td <- file.path(R_user_dir("DuckDBDataFrame", which = "cache"), "temp")
+    td <- .spillDirectory()
+    if (!is.null(td)) {
+        .setDuckDBOption(conn, "temp_directory", td)
     }
-    dir.create(td, recursive = TRUE, showWarnings = FALSE)
-    .setDuckDBOption(conn, "temp_directory", td)
     th <- .outOfCoreSetting("DuckDBDataFrame.threads", "BIOCDUCKDB_THREADS")
     if (is.null(th)) {
         dt <- .defaultThreads()
@@ -544,8 +607,16 @@ acquireDuckDBConn <- function(conn = dbConnect(duckdb(), bigint = "integer64", a
         }
         setExtensionDirectory(conn)
         configureExtensionAutoloading(conn)
+        sig <- .outOfCoreSignature()
         configureOutOfCore(conn)
         .duckdb$drv <- conn
+        .duckdb$applied <- sig
+    } else {
+        sig <- .outOfCoreSignature()
+        if (!identical(.duckdb$applied, sig)) {
+            .duckdb$applied <- sig
+            configureOutOfCore(.duckdb$drv)
+        }
     }
     .duckdb$drv
 }
@@ -558,6 +629,7 @@ releaseDuckDBConn <- function() {
         dbDisconnect(.duckdb$drv)
         .duckdb$drv <- NULL
     }
+    .duckdb$applied <- NULL
     .duckdb$key_table_cache <- new.env()
     .duckdb$schema_cache <- new.env()
     .duckdb$schema_cache$entries <- list()
