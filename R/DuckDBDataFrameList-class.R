@@ -199,7 +199,7 @@ setMethod("dimtbls", "DuckDBDataFrameList", function(x, drop = TRUE) {
 
 #' @export
 setReplaceMethod("dimtbls", "DuckDBDataFrameList", function(x, value) {
-    callGeneric(x@unlistData, value)
+    replaceSlots(x, unlistData = callGeneric(x@unlistData, value), check = FALSE)
 })
 
 #' @export
