@@ -122,7 +122,7 @@ setMethod("dimtbls", "DuckDBTransposedDataFrame", function(x, drop = TRUE) {
 
 #' @export
 setReplaceMethod("dimtbls", "DuckDBTransposedDataFrame", function(x, value) {
-    callGeneric(x@data, value)
+    replaceSlots(x, data = callGeneric(x@data, value), check = FALSE)
 })
 
 ### - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

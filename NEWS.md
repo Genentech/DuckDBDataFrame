@@ -1,3 +1,26 @@
+# DuckDBDataFrame 1.1.8
+
+## Bug fixes
+
+- `as.data.frame(x)` on a table whose keys repeat is refused with the class
+  `duckdbdataframe_duplicate_keys`. A table is a grid of its keys, and `nrow(x)`
+  is the product of the key sizes, so a table with a combination of keys on more
+  than one row has more rows than `nrow(x)`, and the read was cut at `nrow(x)`
+  rows without a word (6 of 12 rows came back for a two-key table with repeated
+  keys). One extra row is read to tell, and a table with unique or sparse keys
+  is read in full as before.
+- A subset by keys of an aggregated table keeps only the requested keys. The
+  filter was applied to the aggregate as a `HAVING` clause that matched nothing
+  useful, so a subset returned rows of other keys. It is a `WHERE` clause on the
+  aggregate now.
+- `dimtbls<-` on a `DuckDBColumn`, `DuckDBAtomicList`, `DuckDBEmbeddings`,
+  `DuckDBTransposedDataFrame` and `DuckDBDataFrameList` returns the object that
+  was given, with the new tables. It returned the underlying `DuckDBTable`.
+
+## Tests
+
+- `test-aggregated-subset-and-duplicate-keys.R` covers the three fixes.
+
 # DuckDBDataFrame 1.1.7
 
 ## New features

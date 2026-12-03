@@ -700,7 +700,7 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
 }
 
 #' @export
-#' @importFrom dplyr filter select
+#' @importFrom dplyr collapse filter select
 #' @importFrom S4Vectors isTRUEorFALSE
 setMethod("tblconn", "DuckDBTable", function(x, select = TRUE, filter = TRUE) {
     if (!isTRUEorFALSE(filter)) {
@@ -710,7 +710,10 @@ setMethod("tblconn", "DuckDBTable", function(x, select = TRUE, filter = TRUE) {
     conn <- x@conn
 
     if (length(conn) > 0L) {
-        if (filter && !has_row_number(x) && !.is_aggregated(conn)) {
+        if (filter && !has_row_number(x)) {
+            if (.is_aggregated(conn)) {
+                conn <- collapse(conn)
+            }
             conn <- .filter_tblconn(conn, keycols = x@keycols, dimtbls = dimtbls(x))
         }
 
@@ -723,7 +726,7 @@ setMethod("tblconn", "DuckDBTable", function(x, select = TRUE, filter = TRUE) {
 })
 
 # Check if connection is already aggregated (has GROUP BY)
-# Applying filters to aggregated connections creates HAVING clauses
+# A filter applied to it directly would be a HAVING clause
 .is_aggregated <- function(conn) {
     lazy_query <- conn[["lazy_query"]]
     if (is.null(lazy_query)) {
@@ -1846,12 +1849,26 @@ function(x, row.names = NULL, optional = FALSE, ..., limit.rows = TRUE) {
         conn <- tblconn(x)
 
         if (limit.rows) {
-            n <- as.integer(min(nrow(x), .Machine$integer.max))
+            n <- as.integer(min(nrow(x), .Machine$integer.max - 1L))
             .checkCollectSize(x, n)
-            conn <- head(conn, n = n)
+            # one row more than the keys allow, to find a key combination that
+            # repeats: cutting the rows at 'n' would drop the others unseen
+            conn <- head(conn, n = n + 1L)
         }
 
         df <- .withDuckDBError(as.data.frame(conn, optional = TRUE), "read the values")
+        if (limit.rows && nrow(df) > n && as.numeric(nrow(x)) <= .Machine$integer.max) {
+            .stopClassed("duckdbdataframe_duplicate_keys", sprintf(
+                paste0("the table has more than %s rows, and its keys (%s) allow %s, ",
+                       "so a combination of keys names more than one row. A table has to ",
+                       "have one row for each combination of its keys. Reading the first ",
+                       "%s rows would drop the others, so it stops. Add a key that tells the ",
+                       "rows of a combination apart, or aggregate them first."),
+                format(n, big.mark = ",", scientific = FALSE),
+                paste(keynames(x), collapse = ", "),
+                format(n, big.mark = ",", scientific = FALSE),
+                format(n, big.mark = ",", scientific = FALSE)))
+        }
     }
 
     df
