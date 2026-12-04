@@ -158,3 +158,15 @@ maxValues <- function() {
     }
     invisible(x)
 }
+
+### The test for a NaN that every query of the package uses. DuckDB 2.0.1 folds
+### isnan(x) to FALSE when the statistics of a Parquet column, which leave the
+### NaN out, say that its smallest and largest values differ (the column 2, NaN,
+### 3, 5), and the printf() test that dbplyr writes for is.nan() is folded to
+### FALSE when they say the column has one value (2, NaN, 2), so a comparison
+### with a constant, a sum or a minimum was computed as if the NaN were a
+### number. The text of a double is not known to the statistics, so a NaN that
+### goes through VARCHAR and back is found in every case. An NA is not a NaN.
+.sqlIsNaN <- function(expr) {
+    call("coalesce", call("isnan", call("as.double", call("as.character", expr))), FALSE)
+}

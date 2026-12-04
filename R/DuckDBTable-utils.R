@@ -427,25 +427,97 @@ ORDER BY function_name",
 ### Group generic methods
 ###
 
+.opsParen <- function(v) {
+    if (is.call(v) && !identical(v[[1L]], as.name("("))) call("(", v) else v
+}
+
+#' @importFrom dplyr sql
+.opsScalar <- function(v) {
+    if (is.double(v) && length(v) == 1L && !is.na(v) && is.infinite(v)) {
+        sql(sprintf("CAST('%sInfinity' AS DOUBLE)", if (v < 0) "-" else ""))
+    } else if (is.double(v) && length(v) == 1L && is.nan(v)) {
+        .aggrSQL("NaN")
+    } else {
+        v
+    }
+}
+
+.opsNaNTest <- function(v, type) {
+    if (is.call(v) || is.name(v) || inherits(v, "sql") || !is.atomic(v)) {
+        if (identical(type, "double")) .sqlIsNaN(v)
+    } else if (is.double(v) && length(v) == 1L && is.nan(v)) {
+        TRUE
+    }
+}
+
+.opsNotNaN <- function(v) {
+    if (is.call(v) || is.name(v)) call("!", .sqlIsNaN(v)) else TRUE
+}
+
+.opsAnd <- function(...) {
+    terms <- Filter(function(t) !isTRUE(t), list(...))
+    if (length(terms) == 0L) return(TRUE)
+    Reduce(function(l, r) call("&", l, r), terms)
+}
+
+.opsPow <- function(a, b) {
+    inf <- .aggrSQL("Infinity")
+    one <- call("|", .opsAnd(call("==", b, 0), .opsNotNaN(b)),
+                .opsAnd(call("==", a, 1), .opsNotNaN(a)))
+    nan <- call("|", call("&", call("<", a, 0), call("==", call("abs", b), inf)),
+                call("&", call("==", a, call("-", inf)), call("!=", b, call("floor", b))))
+    zero <- .opsAnd(call("==", a, 0), call("<", b, 0), .opsNotNaN(a))
+    call("ifelse", one, 1,
+         call("ifelse", nan, .aggrSQL("NaN"),
+              call("ifelse", zero, inf, call("^", a, b))))
+}
+
+.opsDoubleMod <- function(op, a, b) {
+    ans <- call(op, a, b)
+    if (identical(op, "%%")) {
+        return(call("ifelse", call("==", b, 0), .aggrSQL("NaN"), ans))
+    }
+    inf <- .aggrSQL("Infinity")
+    opposite <- call("!=", call("(", call("<", a, 0)), call("(", call("<", b, 0)))
+    cond <- call("&", call("&", call("==", call("abs", b), inf), call("<", call("abs", a), inf)),
+                 call("&", call("&", call("!=", a, 0), opposite),
+                      .opsAnd(.opsNotNaN(a), .opsNotNaN(b))))
+    call("ifelse", cond, -1, ans)
+}
+
 #' @importFrom stats setNames
 .Ops.DuckDBTable <- function(.Generic, x, fin1, fin2, fout, t1 = NULL, t2 = NULL) {
-    if (.Generic %in% c("==", "!=", "<", "<=", ">", ">=") &&
-        any(c(t1, t2) %in% "double")) {
-        n <- max(length(fin1), length(fin2))
-        a <- rep_len(as.list(fin1), n); b <- rep_len(as.list(fin2), n)
-        ta <- rep_len(if (is.null(t1)) "other" else t1, n)
-        tb <- rep_len(if (is.null(t2)) "other" else t2, n)
-        datacols <- Map(function(a, b, ta, tb) {
+    .Generic <- as.vector(.Generic)  # the S4 group generic's name has attributes
+    n <- max(length(fin1), length(fin2))
+    a <- rep_len(as.list(fin1), n); b <- rep_len(as.list(fin2), n)
+    ta <- rep_len(if (is.null(t1)) "other" else t1, n)
+    tb <- rep_len(if (is.null(t2)) "other" else t2, n)
+    compare <- .Generic %in% c("==", "!=", "<", "<=", ">", ">=")
+    integer <- .Generic %in% c("%%", "%/%") && !any(c(t1, t2) %in% "double")
+    datacols <- Map(function(a, b, ta, tb) {
+        nan <- list(.opsNaNTest(a, ta), .opsNaNTest(b, tb))
+        nan <- nan[!vapply(nan, is.null, NA)]
+        a <- .opsParen(.opsScalar(a)); b <- .opsParen(.opsScalar(b))
+        if (identical(.Generic, "^")) {
+            ans <- .opsPow(a, b)
+        } else if (integer) {
             ans <- call(.Generic, a, b)
-            nan <- c(if (ta == "double") call("is.nan", a), if (tb == "double") call("is.nan", b))
-            if (length(nan) == 0L) return(ans)
-            cond <- if (length(nan) == 1L) nan[[1L]] else call("|", nan[[1L]], nan[[2L]])
-            call("ifelse", cond, NA, ans)
-        }, a, b, ta, tb)
-        datacols <- setNames(as.expression(datacols), fout)
-    } else {
-        datacols <- setNames(as.expression(Map(function(x, y) call(.Generic, x, y), fin1, fin2)), fout)
-    }
+            if (identical(.Generic, "%/%")) {
+                ans <- call("ifelse", call("coalesce", call("==", b, 0L), FALSE), NA, ans)
+            }
+            ans <- call("as.integer", ans)
+        } else if (.Generic %in% c("%%", "%/%")) {
+            ans <- .opsDoubleMod(.Generic, a, b)
+        } else {
+            ans <- call(.Generic, a, b)
+            if (compare && length(nan) > 0L) {
+                cond <- if (length(nan) == 1L) nan[[1L]] else call("|", nan[[1L]], nan[[2L]])
+                ans <- call("ifelse", cond, NA, ans)
+            }
+        }
+        ans
+    }, a, b, ta, tb)
+    datacols <- setNames(as.expression(datacols), fout)
     replaceSlots(x, datacols = datacols, check = FALSE)
 }
 
@@ -505,7 +577,7 @@ setMethod("Math", "DuckDBTable", function(x) {
         return(exp(x) - 1)
     }
     if (.Generic == "sign" && .aggrCanHoldNaN(x)) {
-        return(.mapDatacols(x, function(col) call("ifelse", call("is.nan", col), col, call("sign", col))))
+        return(.mapDatacols(x, function(col) call("ifelse", .sqlIsNaN(col), col, call("sign", col))))
     } else if (.Generic == "tanh") {
         return(.mapDatacols(x, function(col) call("TANH", col)))
     }
@@ -643,11 +715,9 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
 ### gives for an empty set: 0 for a sum, 1 for a product, NaN for a mean, Inf
 ### for a minimum and -Inf for a maximum.
 ###
-### Only a floating point column can hold a NaN. The test is is.nan(), which
-### dbplyr writes as a printf() comparison. DuckDB's own isnan() is not used: on
-### a Parquet column that has no NULL it gives FALSE for a stored NaN in DuckDB
-### 2.0.0, apparently because the file statistics leave NaN out. printf() cannot
-### format an integer, so the other types are left alone.
+### Only a floating point column can hold a NaN. The test is .sqlIsNaN(), which
+### the statistics of a Parquet file cannot fold; the other types are left
+### alone.
 
 .aggrCanHoldNaN <- function(x) {
     identical(unname(coltypes(x)), "double")
@@ -655,13 +725,8 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
 
 .aggrSQL <- function(value) dplyr::sql(sprintf("CAST('%s' AS DOUBLE)", value))
 
-# The SQL for one aggregate, 'fun', of the single data column of 'x'. 'nan' is
-# how a NaN counts when na.rm = FALSE: "keep" leaves SQL's own result, "na"
-# makes the result NA and "nan" makes it NaN.
 .aggrExpr <- function(x, y, fun, na.rm, nan = c("keep", "na", "nan")) {
     nan <- match.arg(nan)
-    # fsum() and mad() are DuckDB functions with no na.rm argument; like the
-    # other aggregates they skip NULL
     stat <- if (fun %in% c("fsum", "mad")) call(fun, y) else call(fun, y, na.rm = TRUE)
     if (na.rm) {
         return(stat)
@@ -672,17 +737,13 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
     can_nan <- .aggrCanHoldNaN(x)
     missing <- call("is.na", y)
     if (nan == "na" && can_nan) {
-        missing <- call("|", missing, call("is.nan", y))
+        missing <- call("|", missing, .sqlIsNaN(y))
     } else if (nan == "nan" && can_nan) {
-        stat <- call("ifelse", count_of(call("is.nan", y)), .aggrSQL("NaN"), stat)
+        stat <- call("ifelse", count_of(.sqlIsNaN(y)), .aggrSQL("NaN"), stat)
     }
     call("ifelse", count_of(missing), NA, stat)
 }
 
-# Compute the aggregates in 'specs', a named list of list(fun, nan, empty), over
-# the single data column of 'x' in one query. 'empty' is the result when no
-# value is left; it is applied here and not in SQL, which would change the type
-# of an integer result.
 #' @importFrom dplyr collect summarize
 .aggregate <- function(x, specs, na.rm = FALSE) {
     if (length(x@datacols) != 1L) {
@@ -693,7 +754,7 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
     }
     y <- x@datacols[[1L]]
     if (na.rm && .aggrCanHoldNaN(x)) {
-        y <- call("ifelse", call("is.nan", y), NA, y)
+        y <- call("ifelse", .sqlIsNaN(y), NA, y)
     }
     aggr <- lapply(specs, function(spec) .aggrExpr(x, y, spec$fun, na.rm, spec$nan))
     aggr[["__nonmissing__"]] <- call("count", y)
@@ -712,7 +773,6 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
     list(fun = fun, nan = nan, empty = empty)
 }
 
-# any() and all() of a logical column
 .aggregateLogical <- function(x, which, na.rm) {
     if (length(x@datacols) != 1L) {
         stop("aggregation requires a single datacols")
@@ -746,7 +806,6 @@ setMethod("Summary", "DuckDBTable", function(x, ..., na.rm = FALSE) {
              "not several; the other arguments would be ignored")
     }
     one <- function(spec) .aggregate(x, list(value = spec), na.rm)[["value"]]
-    # sum() of integers is an integer in base R
     sumInteger <- function(value) {
         if (!identical(unname(coltypes(x)), "integer") || is.nan(value)) {
             value
@@ -777,11 +836,9 @@ setMethod("Summary", "DuckDBTable", function(x, ..., na.rm = FALSE) {
 ### Numerical methods
 ###
 
-# A NaN is missing for is.na() and anyNA(), as in base R. Only a floating point
-# column can hold one, and DuckDB's own isnan() is not used; see is.nan().
 .isNaExpr <- function(j, type) {
     if (identical(type, "double")) {
-        call("|", call("is.na", j), call("is.nan", j))
+        call("|", call("is.na", j), .sqlIsNaN(j))
     } else {
         call("is.na", j)
     }
@@ -798,8 +855,6 @@ setMethod("anyNA", "DuckDBTable", function(x, recursive = FALSE) {
     pull(summarize(tblconn(x, select = FALSE), !!aggr))
 })
 
-# is.finite() and is.infinite() are never NA in base R, but isfinite() and
-# isinf() are NULL for a missing value, so a missing value is FALSE.
 .noNAexpr <- function(x, fun) {
     datacols <- x@datacols
     datacols <- as.expression(setNames(
@@ -828,16 +883,13 @@ setMethod("is.na", "DuckDBTable", function(x) {
 
 #' @export
 setMethod("is.nan", "DuckDBTable", function(x) {
-    # dbplyr writes is.nan() as a printf() comparison, which cannot format an
-    # integer, and an integer cannot be NaN. DuckDB's own isnan() is not used:
-    # on a Parquet column that has no NULL it returns FALSE for a stored NaN in
-    # DuckDB 2.0.0, apparently because the file statistics leave NaN out.
+    # An integer cannot be NaN. See .sqlIsNaN() for the test of a double.
     types <- coltypes(x)
     datacols <- x@datacols
     datacols <- as.expression(setNames(
         lapply(names(datacols), function(nm)
                if (identical(types[[nm]], "double"))
-                   call("is.nan", datacols[[nm]]) else FALSE),
+                   .sqlIsNaN(datacols[[nm]]) else FALSE),
         names(datacols)))
     replaceSlots(x, datacols = datacols, check = FALSE)
 })
@@ -891,7 +943,7 @@ function(x, probs = seq(0, 1, 0.25), na.rm = FALSE, names = TRUE, type = 7, digi
     }
     y <- x@datacols[[1L]]
     if (na.rm && .aggrCanHoldNaN(x)) {
-        y <- call("ifelse", call("is.nan", y), NA, y)
+        y <- call("ifelse", .sqlIsNaN(y), NA, y)
     }
     if (!is.numeric(probs))
         stop("'probs' must be numeric")
@@ -902,6 +954,7 @@ function(x, probs = seq(0, 1, 0.25), na.rm = FALSE, names = TRUE, type = 7, digi
     ans <- rep(NA_real_, length(probs))
     if (any(ok)) {
         aggr <- lapply(pmax(0, pmin(1, probs[ok])), function(p) call(fun, y, p))
+        names(aggr) <- sprintf("__q%d__", seq_along(aggr))
         ans[ok] <- unlist(.withDuckDBError(as.data.frame(summarize(tblconn(x, select = FALSE), !!!aggr)),
                                            "compute a quantile"), use.names = FALSE)
     }
@@ -931,12 +984,12 @@ setMethod("IQR", "DuckDBTable", function(x, na.rm = FALSE, type = 7) {
 .extremeCall <- function(fun, a, b, na.rm, nan = c(FALSE, FALSE)) {
     ans <- call(fun, a, b)
     if (isTRUE(na.rm)) {
-        if (nan[1L]) ans <- call("ifelse", call("is.nan", a), b, ans)
-        if (nan[2L]) ans <- call("ifelse", call("is.nan", b), a, ans)
+        if (nan[1L]) ans <- call("ifelse", .sqlIsNaN(a), b, ans)
+        if (nan[2L]) ans <- call("ifelse", .sqlIsNaN(b), a, ans)
         return(ans)
     }
-    if (nan[1L]) ans <- call("ifelse", call("is.nan", a), a, ans)
-    if (nan[2L]) ans <- call("ifelse", call("is.nan", b), b, ans)
+    if (nan[1L]) ans <- call("ifelse", .sqlIsNaN(a), a, ans)
+    if (nan[2L]) ans <- call("ifelse", .sqlIsNaN(b), b, ans)
     call("ifelse", call("|", call("is.na", a), call("is.na", b)), NA, ans)
 }
 
@@ -1294,7 +1347,7 @@ setMethod("%in%", c(x = "DuckDBTable", table = "ANY"), function(x, table) {
             expr <- call("|", call("is.na", j), expr)
         }
         if (has_nan && can_nan) {
-            expr <- call("|", call("coalesce", call("is.nan", j), FALSE), expr)
+            expr <- call("|", .sqlIsNaN(j), expr)
         }
         expr
     }

@@ -157,6 +157,9 @@ In the code snippets below, \code{x} is a DuckDBTable object:
     or \code{"geometry"}. Setter accepts atomic types only (not
     \code{"factor"}; recasting a factor column's underlying type drops its
     \code{collevels} entry, per \code{coltypes<-}'s documented behavior).
+    The value is one type for each column, or types named for some of the
+    columns; any other value, such as a name that is not a column, is an error
+    of class \code{duckdbdataframe_bad_coltypes}.
   }
   \item{\code{dimtbls(x, drop = TRUE)}, \code{dimtbls(x) <- value}:}{
     Get or set the list of dimension tables used to define partitions for

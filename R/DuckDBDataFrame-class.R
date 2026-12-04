@@ -82,6 +82,8 @@
 #'     \code{"integer"}, \code{"integer64"}, \code{"double"},
 #'     \code{"character"}, or \code{"factor"} (a \code{"character"} column
 #'     with a recorded \code{collevels} entry).
+#'     The value is one type for each column, or types named for some of the
+#'     columns; any other value is an error.
 #'   }
 #'   \item{\code{dimtbls(x, drop = TRUE)}, \code{dimtbls(x) <- value}:}{
 #'     Get or set the list of dimension tables used to define partitions for
