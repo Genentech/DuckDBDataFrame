@@ -116,6 +116,9 @@
 #'     or \code{"geometry"}. Setter accepts atomic types only (not
 #'     \code{"factor"}; recasting a factor column's underlying type drops its
 #'     \code{collevels} entry, per \code{coltypes<-}'s documented behavior).
+#'     The value is one type for each column, or types named for some of the
+#'     columns; any other value, such as a name that is not a column, is an error
+#'     of class \code{duckdbdataframe_bad_coltypes}.
 #'   }
 #'   \item{\code{dimtbls(x, drop = TRUE)}, \code{dimtbls(x) <- value}:}{
 #'     Get or set the list of dimension tables used to define partitions for
@@ -1067,6 +1070,30 @@ setReplaceMethod("colnames", "DuckDBTable", function(x, value) {
     })
 }
 
+.checkColtypesValue <- function(x, value) {
+    bad <- function(msg) .stopClassed("duckdbdataframe_bad_coltypes", msg)
+    if (!is.character(value) || anyNA(value)) {
+        bad("'value' must be a character vector of column types")
+    }
+    nms <- names(value)
+    if (is.null(nms)) {
+        if (length(value) != length(x@datacols)) {
+            bad(sprintf("an unnamed 'value' needs one type for each of the %d columns, not %d",
+                        length(x@datacols), length(value)))
+        }
+    } else {
+        unknown <- setdiff(nms, names(x@datacols))
+        if (length(unknown)) {
+            bad(paste0("'value' names no such column: ",
+                       paste(sQuote(unknown, FALSE), collapse = ", ")))
+        }
+        if (anyDuplicated(nms)) {
+            bad("'value' names a column more than once")
+        }
+    }
+    invisible(NULL)
+}
+
 .cast_cols <- function(datacols, value) {
     if (is.null(names(value)) && (length(value) == length(datacols))) {
         names(value) <- names(datacols)
@@ -1092,7 +1119,7 @@ setMethod("coltypes", "DuckDBTable", function(x) {
     schema <- .get_duckdb_schema(x@conn, x@datacols)
     types <- setNames(rep.int("raw", length(x@datacols)), names(x@datacols))
     for (col in names(x@datacols)) {
-        type <- schema[[col]]
+        type <- if (col %in% names(schema)) schema[[col]]
         if (!is.null(type) && !is.na(type)) {
             type <- .duckdb_container_type(type)
             if (!is.na(type)) {
@@ -1110,6 +1137,7 @@ setGeneric("coltypes<-", function(x, value) standardGeneric("coltypes<-"))
 
 #' @export
 setReplaceMethod("coltypes", "DuckDBTable", function(x, value) {
+    .checkColtypesValue(x, value)
     datacols <- .cast_cols(x@datacols, value)
     # A recast column is no longer a factor: drop any recorded levels for it.
     changed <- names(value)

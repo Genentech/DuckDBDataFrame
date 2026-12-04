@@ -1,3 +1,48 @@
+# DuckDBDataFrame 1.0.9
+
+## Bug fixes
+
+- A nested operand of an arithmetic or comparison operator keeps its
+  parentheses. `m - (m - 1)` was written to SQL as `m - m - 1` and returned -1
+  in place of 1; the same hit `a - (b - c)`, `a / (b * c)`, `a %% (b + c)` and
+  every other operator with an operand that was itself an operation.
+- A scalar `Inf`, `-Inf` or `NaN` operand is a typed `DOUBLE`. A comparison with
+  `Inf` was an error (`Invalid type specifier "f"`), and `NaN` was written as
+  `NULL`, so `x * NaN` gave NA in place of NaN and `(x - 1)^NaN` on a column of 2s gave
+  NA in place of 1. A comparison with a `NaN` scalar is NA, as in R.
+- A NaN is found whatever the statistics of its Parquet column say. DuckDB 2.0.1
+  folds `isnan(x)` and the `printf()` test that dbplyr writes for `is.nan()`
+  from the smallest and largest value of a file, which leave NaN out, so in a
+  column of 1, NaN, 1 the NaN was not seen (`is.nan()` gave FALSE, `x == 1` gave
+  TRUE, a sum ignored it). The test goes through VARCHAR now, which the
+  statistics cannot fold, and an NA is not a NaN. This touches `is.nan()`,
+  `is.na()`, `anyNA()`, comparisons, the aggregates, `pmin()`/`pmax()` and `sign()`.
+- Integer `%/%` by zero is NA, as in R. DuckDB gave `Inf` or `-Inf`. `%%` and
+  `%/%` of two integers are integers, as in R, and were doubles. A double
+  operand still gives `Inf`, `-Inf` or `NaN`, and `x %% 0` is NaN and `x %/% y`
+  is -1 for a finite `x` of the other sign than an infinite `y`, as in R.
+- `^` agrees with R at its edges: `x^0` and `1^y` are 1 for any `x` and `y`, an
+  NA or NaN included; a negative `x` to an infinite power, and `-Inf` to a
+  power that is not a whole number, are NaN; and `0^y` with `y` below 0 is Inf,
+  the negative zero too. DuckDB gave NA, 0, 1 or -Inf there.
+- `coltypes(x) <- value` is refused with the class `duckdbdataframe_bad_coltypes`
+  for a name that is not a column, a repeated name, an NA or non-character
+  value, or an unnamed value that is not one type for each column. A name that
+  was not a column was added to the result as a column of that name, and a short
+  unnamed value changed nothing.
+- `quantile()` names its aggregates, so two quantiles of a long expression no
+  longer share the label dbplyr made from the expression, which was an error
+  (`you cannot use a variable created in the same summarise()`).
+- `coltypes(x)` on a table that DuckDB cannot evaluate (for example, character
+  column plus a number) returns `"raw"` for the columns. It failed with
+  `subscript out of bounds`.
+
+## Tests
+
+- `test-operator-edges.R` covers each fix against base R on the same values, and
+  guards a stored `NaN` in a column with no NA and columns whose names differ
+  only by case.
+
 # DuckDBDataFrame 1.0.8
 
 ## Bug fixes

@@ -1,6 +1,6 @@
 Package: DuckDBDataFrame
-Version: 1.0.8
-Date: 2026-12-03
+Version: 1.0.9
+Date: 2026-12-04
 Title: DuckDB-Backed DataFrame and Table Structures
 Description:
     Provides DuckDB-backed implementations of core tabular data structures
