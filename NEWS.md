@@ -1,3 +1,16 @@
+# DuckDBDataFrame 1.1.10
+
+## Bug fixes
+
+- A remote prefix (`s3://`, `gs://`, ...) holding files that are not Parquet,
+  such as a `.json` sidecar beside each data file, can be read. The prefix was
+  read as `<prefix>/**`, which matches every object, so DuckDB failed on the
+  first sidecar ("No magic bytes found"). The Parquet files (`.parquet`, `.pq`,
+  `.parq`, in any case) are listed first and only those are read, as for a local
+  directory, and a prefix that has none is a `duckdbdataframe_missing` error.
+  The list is fixed when the object is made, not listed again for each query. A
+  prefix with an `_INCOMPLETE` marker is refused, as a local one is.
+
 # DuckDBDataFrame 1.1.9
 
 ## Bug fixes

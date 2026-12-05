@@ -1317,21 +1317,48 @@ setValidity2("DuckDBTable", function(x) {
     x
 }
 
+.isParquetName <- function(x) {
+    grepl(paste0("(?i)\\.(", paste(.PARQUET_EXTENSIONS, collapse = "|"), ")$"), x)
+}
+
+.stopIncomplete <- function(x) {
+    stop("'", x, "' is marked incomplete: '", .INCOMPLETE_MARKER,
+         "' is present, so the resource was still being written. ",
+         "Re-run the writer, or delete the marker if the write is ",
+         "known to have completed.")
+}
+
+#' @importFrom DBI dbGetQuery
+.remoteParquetFiles <- function(x) {
+    conn <- acquireDuckDBConn()
+    configureCloud(conn)
+    x <- sub("/+$", "", x)
+    listed <- dbGetQuery(conn,
+                         sprintf("SELECT file FROM glob('%s')",
+                                 escapeSQLPath(file.path(.escapeGlob(x), "**"))))[["file"]]
+    squeeze <- function(u) gsub("(?<!:)/+", "/", u, perl = TRUE)
+    if (any(squeeze(listed) == squeeze(file.path(x, .INCOMPLETE_MARKER)))) {
+        .stopIncomplete(x)
+    }
+    files <- sort(listed[.isParquetName(listed)], method = "radix")
+    if (!length(files)) {
+        .stopMissing(x, "has no Parquet files")
+    }
+    files
+}
+
 #' @importFrom S4Vectors isSingleString
 .wrapConn <- function(x) {
     if (all(grepl("(?i)\\.(csv|tsv)(\\.gz)?$", x))) {
         x <- .wrapFile(.literalIfFile(x), "read_csv")
-    } else if (all(grepl(paste0("(?i)\\.(", paste(.PARQUET_EXTENSIONS, collapse = "|"), ")$"), x))) {
+    } else if (all(.isParquetName(x))) {
         x <- .wrapFile(.literalIfFile(x), "read_parquet")
     } else if (isSingleString(x) && .isRemotePath(x)) {
-            configureCloud(acquireDuckDBConn())
-            x <- .wrapFile(file.path(.escapeGlob(x), "**"), "read_parquet")
+            files <- .remoteParquetFiles(x)
+            x <- .wrapFile(.escapeGlob(files), "read_parquet")
     } else if (isSingleString(x) && dir.exists(x)) {
             if (file.exists(file.path(x, .INCOMPLETE_MARKER))) {
-                stop("'", x, "' is marked incomplete: '", .INCOMPLETE_MARKER,
-                     "' is present, so the resource was still being written. ",
-                     "Re-run the writer, or delete the marker if the write is ",
-                     "known to have completed.")
+                .stopIncomplete(x)
             }
             files <- parquetPartFiles(x)
             if (length(files)) {
