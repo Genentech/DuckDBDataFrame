@@ -1,3 +1,34 @@
+# DuckDBDataFrame 1.0.11
+
+## Behavior changes
+
+- A column with recorded factor levels (`collevels`) is a factor, as in base R,
+  where it was compared and sorted as text:
+  - `<`, `<=`, `>` and `>=` on an ordered factor compare the positions of the
+    levels. A label that is not a level, a number and a missing value compare as
+    NA, and two ordered factors need the same levels (`level sets of factors
+    are different`).
+  - `min()`, `max()` and `range()` of an ordered factor follow the levels and
+    return an ordered factor. With nothing left to compare they warn and return
+    NA, as in R. `sum()` and `prod()` of one are errors.
+  - `pmax()` and `pmin()` of ordered factors, or of one and a label, take the
+    larger or smaller level and return an ordered factor with the same levels. A
+    label that is not a level is missing, with R's warning. They need the same
+    levels, and an unordered factor has no order (see below), so the first
+    argument stands, as in R.
+  - An unordered factor has no order. `<`, `<=`, `>` and `>=` warn that they
+    are not meaningful for factors and return NA, and `min()`, `max()`, `range()`
+    and the other summaries are errors, as in R. `==` and `!=` compare labels, as
+    before. Code that took the alphabetical minimum of a factor column should
+    take it from `as.character()` of the values.
+
+## Bug fixes
+
+- `table()` of a factor column lists the levels in their recorded order and
+  keeps the levels that do not occur, as in R. It listed the values that occur,
+  sorted as text. A value that is not one of the levels counts as missing.
+- The result of an operator on a column is no longer recorded as a factor.
+
 # DuckDBDataFrame 1.0.10
 
 ## Bug fixes

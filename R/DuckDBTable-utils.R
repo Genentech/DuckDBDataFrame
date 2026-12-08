@@ -485,6 +485,65 @@ ORDER BY function_name",
     call("ifelse", cond, -1, ans)
 }
 
+.levelCode <- function(col, levels) {
+    call("nullif", call("list_position", .levelList(levels), call("as.character", col)), 0L)
+}
+
+.levelList <- function(levels) {
+    as.call(c(list(as.name("list_value")), as.list(levels)))
+}
+
+.opsFactorEntries <- function(x, fin, n) {
+    nms <- names(fin)
+    entries <- if (is.atomic(fin) || is.null(nms)) {
+        list(NULL)
+    } else {
+        lapply(nms, function(nm) x@collevels[[nm]])
+    }
+    rep_len(entries, n)
+}
+
+.isOrderedEntry <- function(entry) isTRUE(entry[["ordered"]])
+
+.opsFactorCheck <- function(.Generic, e1, e2) {
+    unordered <- FALSE
+    for (i in seq_along(e1)) {
+        a <- e1[[i]]; b <- e2[[i]]
+        if (is.null(a) && is.null(b)) {
+            next
+        }
+        if (!is.null(a) && !is.null(b)) {
+            if (xor(.isOrderedEntry(a), .isOrderedEntry(b))) {
+                stop("comparison of these types is not implemented")
+            }
+            if (.isOrderedEntry(a) && !identical(a[["levels"]], b[["levels"]])) {
+                stop("level sets of factors are different")
+            }
+        }
+        unordered <- unordered ||
+            (!is.null(a) && !.isOrderedEntry(a)) || (!is.null(b) && !.isOrderedEntry(b))
+    }
+    if (unordered) {
+        warning(sQuote(.Generic), " not meaningful for factors", call. = FALSE)
+    }
+    invisible(NULL)
+}
+
+.opsFactorRel <- function(.Generic, a, b, ea, eb) {
+    if ((!is.null(ea) && !.isOrderedEntry(ea)) || (!is.null(eb) && !.isOrderedEntry(eb))) {
+        return(call("as.logical", NA))
+    }
+    levels <- if (!is.null(ea)) ea[["levels"]] else eb[["levels"]]
+    code <- function(v, entry) {
+        if (!is.null(entry) || !is.atomic(v)) {
+            .levelCode(v, levels)
+        } else {
+            match(as.character(v), levels)
+        }
+    }
+    call(.Generic, code(a, ea), code(b, eb))
+}
+
 #' @importFrom stats setNames
 .Ops.DuckDBTable <- function(.Generic, x, fin1, fin2, fout, t1 = NULL, t2 = NULL) {
     .Generic <- as.vector(.Generic)  # the S4 group generic's name has attributes
@@ -494,7 +553,17 @@ ORDER BY function_name",
     tb <- rep_len(if (is.null(t2)) "other" else t2, n)
     compare <- .Generic %in% c("==", "!=", "<", "<=", ">", ">=")
     integer <- .Generic %in% c("%%", "%/%") && !any(c(t1, t2) %in% "double")
-    datacols <- Map(function(a, b, ta, tb) {
+    ea <- eb <- vector("list", n)
+    relational <- .Generic %in% c("<", "<=", ">", ">=")
+    if (relational && length(x@collevels) > 0L) {
+        ea <- .opsFactorEntries(x, fin1, n)
+        eb <- .opsFactorEntries(x, fin2, n)
+        .opsFactorCheck(.Generic, ea, eb)
+    }
+    datacols <- Map(function(a, b, ta, tb, ea, eb) {
+        if (!is.null(ea) || !is.null(eb)) {
+            return(.opsFactorRel(.Generic, a, b, ea, eb))
+        }
         nan <- list(.opsNaNTest(a, ta), .opsNaNTest(b, tb))
         nan <- nan[!vapply(nan, is.null, NA)]
         a <- .opsParen(.opsScalar(a)); b <- .opsParen(.opsScalar(b))
@@ -516,9 +585,10 @@ ORDER BY function_name",
             }
         }
         ans
-    }, a, b, ta, tb)
+    }, a, b, ta, tb, ea, eb)
     datacols <- setNames(as.expression(datacols), fout)
-    replaceSlots(x, datacols = datacols, check = FALSE)
+    collevels <- x@collevels[setdiff(names(x@collevels), fout)]
+    replaceSlots(x, datacols = datacols, collevels = collevels, check = FALSE)
 }
 
 .opsScalarType <- function(v) if (is.double(v)) "double" else "other"
@@ -799,11 +869,47 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
     res[[1L]]
 }
 
+.orderedExtreme <- function(x, entry, generic, na.rm) {
+    levels <- entry[["levels"]]
+    coded <- replaceSlots(
+        x,
+        datacols = as.expression(setNames(
+            list(.levelCode(x@datacols[[1L]], levels)), names(x@datacols))),
+        collevels = x@collevels[setdiff(names(x@collevels), names(x@datacols))],
+        check = FALSE)
+    specs <- switch(generic,
+                    min = list(value = .aggrSpec("min", "keep", Inf)),
+                    max = list(value = .aggrSpec("max", "keep", -Inf)),
+                    range = list(min = .aggrSpec("min", "keep", Inf),
+                                 max = .aggrSpec("max", "keep", -Inf)))
+    ind <- unname(unlist(.aggregate(coded, specs, na.rm), use.names = FALSE))
+    generics <- if (identical(generic, "range")) c("min", "max") else generic
+    for (i in seq_along(ind)) {
+        if (is.infinite(ind[[i]])) {
+            warning("no non-missing arguments to ", generics[[i]], "; returning ",
+                    if (identical(generics[[i]], "max")) "-Inf" else "Inf",
+                    call. = FALSE)
+            ind[[i]] <- NA_integer_
+        }
+    }
+    ordered(levels[ind], levels = levels)
+}
+
 #' @export
 setMethod("Summary", "DuckDBTable", function(x, ..., na.rm = FALSE) {
     if (...length() != 0L) {
         stop("'", .Generic, "' of a DuckDB object takes a single object, ",
              "not several; the other arguments would be ignored")
+    }
+    entry <- if (length(x@datacols) == 1L) x@collevels[[names(x@datacols)]]
+    if (!is.null(entry)) {
+        if (!.isOrderedEntry(entry)) {
+            stop(sQuote(.Generic), " not meaningful for factors")
+        }
+        if (!.Generic %in% c("min", "max", "range")) {
+            stop("'", .Generic, "' not defined for ordered factors")
+        }
+        return(.orderedExtreme(x, entry, .Generic, na.rm))
     }
     one <- function(spec) .aggregate(x, list(value = spec), na.rm)[["value"]]
     sumInteger <- function(value) {
@@ -993,6 +1099,37 @@ setMethod("IQR", "DuckDBTable", function(x, na.rm = FALSE, type = 7) {
     call("ifelse", call("|", call("is.na", a), call("is.na", b)), NA, ans)
 }
 
+.extremeFactorCall <- function(fun, a, b, ea, eb, na.rm) {
+    unordered <- function(entry) !is.null(entry) && !.isOrderedEntry(entry)
+    if (unordered(ea) || unordered(eb)) {
+        if (isTRUE(na.rm)) {
+            return(call("coalesce", a, b))
+        }
+        return(call("ifelse", call("|", call("is.na", a), call("is.na", b)), NA, a))
+    }
+    levels <- if (!is.null(ea)) ea[["levels"]] else eb[["levels"]]
+    code <- function(v, entry) {
+        if (!is.null(entry) || !is.atomic(v)) {
+            return(.levelCode(v, levels))
+        }
+        k <- match(as.character(v), levels)
+        if (is.na(k) && !is.na(v)) {
+            warning("invalid factor level, NA generated", call. = FALSE)
+        }
+        k
+    }
+    call("list_extract", .levelList(levels),
+         .extremeCall(fun, code(a, ea), code(b, eb), na.rm))
+}
+
+.extremeCollevels <- function(x, fout, ea, eb) {
+    kept <- x@collevels[setdiff(names(x@collevels), fout)]
+    entries <- Map(function(a, b) if (is.null(a)) b else a, ea, eb)
+    names(entries) <- fout
+    entries <- entries[!vapply(entries, is.null, NA)]
+    if (length(entries) == 0L) kept else c(kept, entries)
+}
+
 #' @importFrom stats setNames
 .extremeTwoDuckDBTables <- function(fun, x, y, na.rm) {
     if (!isTRUE(all.equal(x, y)) || ((ncol(x) > 1L) && (ncol(y) > 1L) && (ncol(x) != ncol(y)))) {
@@ -1006,9 +1143,20 @@ setMethod("IQR", "DuckDBTable", function(x, na.rm = FALSE, type = 7) {
     n <- max(length(fin1), length(fin2))
     nan1 <- rep_len(ct[seq_along(fin1)], n) == "double"
     nan2 <- rep_len(ct[length(fin1) + seq_along(fin2)], n) == "double"
-    datacols <- setNames(as.expression(Map(function(a, b, n1, n2) .extremeCall(fun, a, b, na.rm, c(n1, n2)),
-                                            rep_len(as.list(fin1), n), rep_len(as.list(fin2), n), nan1, nan2)), fout)
-    replaceSlots(comb, datacols = datacols, check = FALSE)
+    ea <- eb <- vector("list", n)
+    if (length(comb@collevels) > 0L) {
+        ea <- .opsFactorEntries(comb, fin1, n)
+        eb <- .opsFactorEntries(comb, fin2, n)
+        .opsFactorCheck(if (identical(fun, "greatest")) "<" else ">", ea, eb)
+    }
+    datacols <- setNames(as.expression(Map(function(a, b, n1, n2, ea, eb) {
+        if (!is.null(ea) || !is.null(eb)) {
+            return(.extremeFactorCall(fun, a, b, ea, eb, na.rm))
+        }
+        .extremeCall(fun, a, b, na.rm, c(n1, n2))
+    }, rep_len(as.list(fin1), n), rep_len(as.list(fin2), n), nan1, nan2, ea, eb)), fout)
+    replaceSlots(comb, datacols = datacols,
+                 collevels = .extremeCollevels(comb, fout, ea, eb), check = FALSE)
 }
 
 #' @importFrom stats setNames
@@ -1022,9 +1170,21 @@ setMethod("IQR", "DuckDBTable", function(x, na.rm = FALSE, type = 7) {
                 stop("can only perform operations with scalar values")
             }
             ct <- unname(coltypes(ans))
-            datacols <- setNames(as.expression(Map(function(col, nan) .extremeCall(fun, col, arg, na.rm, c(nan, is.double(arg))),
-                                                   ans@datacols, ct == "double")), colnames(ans))
-            ans <- replaceSlots(ans, datacols = datacols, check = FALSE)
+            n <- length(ans@datacols)
+            ea <- eb <- vector("list", n)
+            if (length(ans@collevels) > 0L) {
+                ea <- .opsFactorEntries(ans, ans@datacols, n)
+                .opsFactorCheck(if (identical(fun, "greatest")) "<" else ">", ea, eb)
+            }
+            datacols <- setNames(as.expression(Map(function(col, nan, ea) {
+                if (!is.null(ea)) {
+                    return(.extremeFactorCall(fun, col, arg, ea, NULL, na.rm))
+                }
+                .extremeCall(fun, col, arg, na.rm, c(nan, is.double(arg)))
+            }, ans@datacols, ct == "double", ea)), colnames(ans))
+            ans <- replaceSlots(ans, datacols = datacols,
+                                collevels = .extremeCollevels(ans, colnames(ans), ea, eb),
+                                check = FALSE)
         } else {
             stop("all arguments must be DuckDBTable objects or scalar values")
         }
@@ -1379,6 +1539,10 @@ setMethod("table", "DuckDBTable", function(x, ...) {
         as.data.frame(summarize(group_by(conn, !!!setNames(groups, grouped)),
                                 count = n(), .groups = "drop")), "count the values")
     values <- counts[seq_along(groups)]
+    recorded <- lapply(names(x@datacols), function(nm) x@collevels[[nm]][["levels"]])
+    values <- Map(function(j, lev) {
+        if (is.null(lev)) j else replace(j, !(j %in% lev), NA)
+    }, values, recorded)
     n <- as.integer(counts[["count"]])
     if (useNA == "no") {
         keep <- !Reduce(`|`, lapply(values, is.na), logical(nrow(counts)))
@@ -1388,12 +1552,15 @@ setMethod("table", "DuckDBTable", function(x, ...) {
     isMissing <- function(j) {
         if (is.double(j) && useNA != "no") is.na(j) & !is.nan(j) else is.na(j)
     }
-    levels <- lapply(values, function(j) {
+    levels <- Map(function(j, recorded) {
+        if (!is.null(recorded)) {
+            return(recorded)
+        }
         lev <- sort(unique(j[!is.na(j)]))
         if (is.double(j) && useNA != "no" && any(is.nan(j)))
             lev <- c(lev, NaN)
         lev
-    })
+    }, values, recorded)
     with_na <- vapply(values, function(j) {
         useNA == "always" || (useNA == "ifany" && any(isMissing(j)))
     }, logical(1L))
