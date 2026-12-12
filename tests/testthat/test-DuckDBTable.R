@@ -579,3 +579,20 @@ test_that("a subset of keys that are not integers has no bound", {
     expect_false(grepl("BETWEEN", dbplyr::sql_render(tblconn(y)), fixed = TRUE))
     expect_identical(nrow(as.data.frame(y)), length(seq(2L, 399L, by = 3L)))
 })
+
+test_that("the names of keydimnames<- are the key columns, and a name that is not one says so", {
+    tbl <- DuckDBTable(esoph_parquet, datacols = c("ncases", "ncontrols"),
+                       keycols = list("agegp" = levels(esoph[["agegp"]]), "alcgp" = levels(esoph[["alcgp"]])))
+    expect_error(keydimnames(tbl) <- list(gene = c("a", "b")),
+                 "'gene' is not one of them")
+    expect_error(keydimnames(tbl) <- list(gene = "a", barcode = "b"),
+                 "'gene', 'barcode' are not one of them")
+    err <- tryCatch(keydimnames(tbl) <- list(agegp = letters[1:6], gene = "x"), error = identity)
+    expect_match(conditionMessage(err), "key columns of the object, 'agegp', 'alcgp'")
+    expect_match(conditionMessage(err), "cannot be changed here")
+    # the names that are key columns are accepted, in any order
+    copy <- tbl
+    keydimnames(copy) <- list(alcgp = letters[1:4], agegp = LETTERS[1:6])
+    expect_identical(keydimnames(copy)$alcgp, letters[1:4])
+    expect_identical(keydimnames(copy)$agegp, LETTERS[1:6])
+})

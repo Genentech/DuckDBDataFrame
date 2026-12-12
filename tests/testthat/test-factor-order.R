@@ -196,3 +196,14 @@ test_that("pmax and pmin of factors need the same levels, and an unordered facto
     expect_warning(res <- pmin(plain[["a"]], plain[["b"]], na.rm = TRUE), "not meaningful for factors")
     expect_identical(.values(res), suppressWarnings(pmin(fa, fb, na.rm = TRUE)))
 })
+
+test_that("pmax and pmin with a label that is not a level give NA, where base R returns the first argument", {
+    a <- c("low", "high", NA, "med")
+    df <- .factorFrame(a, c("med", "med", "low", "low"), levels3)
+    fa <- ordered(a, levels = levels3)
+    expect_warning(res <- pmax(df[["a"]], "zz"), "invalid factor level")
+    expect_true(all(is.na(.values(res))))
+    # base R returns the first argument unchanged, which is not what a label that
+    # is not a level means
+    expect_identical(suppressWarnings(pmax(fa, "zz")), fa)
+})

@@ -1,3 +1,61 @@
+# DuckDBDataFrame 1.1.13
+
+## Behavior changes
+
+- An integer column of 8 or 16 bits (`TINYINT`, `SMALLINT`, `UTINYINT`, `USMALLINT`)
+  is a 32-bit integer in R and is computed as one. DuckDB did the arithmetic in the
+  type of the column, so `u8 * 2L`, `u8 + 1L` and `i16 * i16` were errors ("Overflow in
+  multiplication of UINT8") where R gives a value, and so was `sum(u8 * 2L)`. A result
+  that does not fit in 32 bits is still an error. `coltypes()` and the collected values
+  are as they were. This replaces the earlier behavior that a test recorded as a known
+  limit.
+- `coltypes()` of a `TIME` or `TIME WITH TIME ZONE` column is `difftime`, which is what
+  its values are collected as. It was `POSIXct`.
+- `redactSecrets()` keeps no value of the query or the fragment of a URL, where it took
+  out the values of the parameters that it had a name for. `?client_secret=`,
+  `?refresh_token=`, `?id_token=`, `?password=`, `?sas=` and `#access_token=` were not
+  taken out. The password of a URL can have a `/` in it, as the secret key of AWS does,
+  and is taken out too. This changes the text of error messages only.
+
+## Bug fixes
+
+- A directory named like `key=value` above a resource no longer takes the place of a
+  column of it. DuckDB treats such a directory as a hive partition wherever it is in the
+  path, so a file with a column `donor` under `donor=zzz/res` was read with `donor` set
+  to `zzz`, and a resource under `release=2024/` had a column `release` that it did not
+  have. A resource is read as partitioned only when the key=value directories are inside
+  it, below the path that was given. Files that are named one by one are partitioned
+  when they are in different key=value directories. A path that has a pattern in it is
+  left to DuckDB.
+- `coltypes()`, `show()` and `head()` work on columns of the types `TIMESTAMP WITH TIME
+  ZONE`, `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`, `UUID`, `TIME WITH TIME ZONE`,
+  `STRUCT` and `MAP`. They stopped with "unsupported DuckDB type", the timestamp with a
+  time zone included, which is what R writes for a `POSIXct` with one. A `STRUCT` or a
+  `MAP` is a `list`.
+- A path with a name that is not ASCII can be opened. `parquetPartFiles()` sorted the
+  files with a radix sort, which refuses a name that is not marked as UTF-8. A directory
+  with a backslash in its name can be opened too: DuckDB cannot glob through it, so its
+  files are named one by one.
+- `s3a://`, `s3n://` and `hf://` paths are read as remote paths, and not as files that do
+  not exist.
+- A remote path is not opened by arrow as well. `DuckDBTable()` did, to learn the names
+  that arrow gives the columns, which listed the prefix and read the footers a second
+  time, through the filesystem of arrow and not the one that DuckDB is configured with.
+  The names of the columns of a remote path are DuckDB's.
+- `keydimnames<-` with a name that is not a key column says that the names of the
+  dimnames are the key columns, and lists them. It was "attempt to set an attribute on
+  NULL".
+
+## Documentation
+
+- The design vignette has a table of the DuckDB types, the `coltypes()` of each and the
+  class that it is collected as, and says which of them do not keep every value: a
+  128-bit integer and a wide `DECIMAL` become a `double`, and an unsigned 64-bit integer
+  above 2^63 wraps to a negative `integer64` after one warning.
+- `pmax()` and `pmin()` of an ordered factor and a label that is not a level are `NA`.
+  Base R returns the first argument unchanged there (with the same warning), which is
+  not what a label that is not a level means. A test records the difference.
+
 # DuckDBDataFrame 1.1.12
 
 ## Bug fixes

@@ -560,7 +560,7 @@ configureOutOfCore <- function(conn) {
 # Object-storage / HTTP schemes DuckDB httpfs can read.
 .isRemotePath <- function(x) {
     is.character(x) && length(x) == 1L && !is.na(x) &&
-        grepl("^(s3|gs|gcs|az|azure|abfss|r2|http|https)://", x)
+        grepl("^(s3|s3a|s3n|gs|gcs|az|azure|abfss|r2|hf|http|https)://", x)
 }
 
 # Read an s3_* setting from an R option, falling back to an environment variable.

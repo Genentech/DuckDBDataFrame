@@ -149,6 +149,36 @@ row/column summaries on arrays (via `r Biocpkg("DuckDBArray")`) become `GROUP BY
 aggregations. The `sql_fun()` / `sql_call()` helpers expose DuckDB's function catalog
 so any SQL scalar function can be applied without leaving R.
 
+## Column types
+
+`coltypes()` gives the R type of each column, and it is the class that the values are
+collected as. DuckDB has more types than R has, so several of them share one.
+
+| DuckDB type | `coltypes()` | Collected as |
+|---|---|---|
+| `BOOLEAN` | `logical` | `logical` |
+| `TINYINT`, `SMALLINT`, `INTEGER`, `UTINYINT`, `USMALLINT` | `integer` | `integer` |
+| `BIGINT`, `UBIGINT` | `integer64` | `integer64` |
+| `UINTEGER` | `integer64` | `numeric` (exact: a double holds 32 bits) |
+| `FLOAT`, `DOUBLE`, `DECIMAL`, `HUGEINT`, `UHUGEINT` | `double` | `numeric` |
+| `VARCHAR`, `UUID` | `character` | `character` |
+| `DATE` | `Date` | `Date` |
+| `TIMESTAMP`, `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`, `TIMESTAMP WITH TIME ZONE` | `POSIXct` | `POSIXct` |
+| `TIME`, `TIME WITH TIME ZONE`, `INTERVAL` | `difftime` | `difftime` |
+| `BLOB` | `raw` | a list of `raw` vectors |
+| `STRUCT` | `list` | a `data.frame` |
+| `MAP`, `LIST` | `list` | a `list` |
+| fixed-size `ARRAY` of numbers | `matrix` | a `matrix` (a `DuckDBEmbeddings`) |
+
+Three of them do not keep every value. An integer column of 8 or 16 bits is read as a
+32-bit R integer, and arithmetic on it is done in 32 bits, as in R, so `u8 * 2L` does not
+overflow at 128. A 128-bit integer and a `DECIMAL` with more than 15 digits become a
+`double`, and an unsigned 64-bit integer above 2^63 wraps to a negative `integer64`. A
+warning that names the columns is given once, when the table is opened, for each of those
+three. A column of any other type is an error: for an `ENUM`
+it names the type, and a `UNION` or `BIT` column is refused earlier, when the table is
+described.
+
 # Connection management
 
 `r Biocpkg("DuckDBDataFrame")` keeps a single shared DuckDB connection per session,
