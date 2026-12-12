@@ -193,3 +193,46 @@ test_that("as.matrix() of embeddings follows the order of the object, not of the
         expect_identical(names(as.list(emb)), own, info = nm)
     }
 })
+
+test_that("an embedding with no dimensions is read, as an n x 0 matrix", {
+    # a column of empty lists: DuckDB has no array of size 0, so it cannot be cast
+    # to a fixed-size array as every other embedding is
+    ids <- c("a", "b", "c", "d")
+    d <- data.frame(cell_id = ids, zero = I(rep(list(numeric()), 4L)),
+                    pca = I(asplit(matrix(as.numeric(1:8), 4L, 2L), 1L)))
+    path <- tempfile(fileext = ".parquet")
+    arrow::write_parquet(d, path)
+    on.exit(unlink(path))
+
+    frame <- DuckDBDataFrame(path, keycol = "cell_id")
+    emb <- frame[["zero"]]
+    expect_s4_class(emb, "DuckDBEmbeddings")
+    expect_true(validObject(emb))
+    expect_identical(dim(emb), c(4L, 0L))
+    m <- as.matrix(emb)
+    expect_identical(dim(m), c(4L, 0L))
+    expect_identical(rownames(m), ids)
+    expect_true(is.numeric(m))
+    expect_length(capture.output(show(emb)), 1L)
+
+    # rows can be selected, and the neighbouring embedding is untouched
+    expect_identical(dim(as.matrix(emb[c(2L, 4L), ])), c(2L, 0L))
+    expect_identical(dim(as.matrix(frame[c("b", "d"), ][["zero"]])), c(2L, 0L))
+    expect_equal(unname(as.matrix(frame[["pca"]])), matrix(as.numeric(1:8), 4L, 2L))
+
+    # a list column that is not all empty is not an embedding
+    ragged <- data.frame(cell_id = ids, v = I(list(numeric(), 1, c(1, 2), numeric())))
+    path2 <- tempfile(fileext = ".parquet")
+    arrow::write_parquet(ragged, path2)
+    on.exit(unlink(path2), add = TRUE)
+    expect_false(is(DuckDBDataFrame(path2, keycol = "cell_id")[["v"]], "DuckDBEmbeddings"))
+})
+
+test_that("no columns can be selected from an embedding", {
+    object <- DuckDBDataFrame(embeddings_parquet, keycol = "cell_id")[["pca"]]
+    none <- object[, integer(0)]
+    expect_s4_class(none, "DuckDBEmbeddings")
+    expect_identical(dim(none), c(nrow(object), 0L))
+    expect_identical(dim(as.matrix(none)), c(nrow(object), 0L))
+    expect_identical(rownames(as.matrix(none)), rownames(as.matrix(object)))
+})

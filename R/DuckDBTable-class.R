@@ -1051,6 +1051,19 @@ setReplaceMethod("colnames", "DuckDBTable", function(x, value) {
 
 #' @importFrom DBI dbQuoteIdentifier
 #' @importFrom dplyr collect distinct mutate select
+#' @importFrom dplyr sql
+.zeroWidthExpr <- function(type = "DOUBLE") {
+    sql(sprintf("CAST(list_value() AS %s[])", toupper(type)))
+}
+
+.zeroWidthType <- function(expr) {
+    if (!inherits(expr, "sql")) {
+        return(NA_character_)
+    }
+    pattern <- "^CAST\\(list_value\\(\\) AS (DOUBLE|FLOAT|REAL|DECIMAL)\\[\\]\\)$"
+    if (grepl(pattern, as.character(expr))) sub(pattern, "\\1", as.character(expr)) else NA_character_
+}
+
 .get_array_length <- function(conn, datacols) {
     if (!inherits(conn, "tbl_duckdb_connection") || length(datacols) != 1L) {
         return(NA_integer_)
@@ -1475,7 +1488,9 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
     schema <- schema[grepl(pattern, schema)]
     for (col in names(schema)) {
         len <- .get_array_length(conn, datacols[col])
-        if (!is.na(len)) {
+        if (!is.na(len) && len == 0L) {
+            datacols[[col]] <- .zeroWidthExpr(sub(pattern, "\\1", schema[[col]]))
+        } else if (!is.na(len)) {
             conn <- mutate(conn, !!!as.list(datacols[col]))
             type <- sub(pattern, "\\1", schema[[col]])
             cast <- sql(sprintf("CAST(%s AS %s)",
