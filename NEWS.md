@@ -1,3 +1,18 @@
+# DuckDBDataFrame 1.0.12
+
+## Bug fixes
+
+- An embedding with no dimensions can be read. A column of empty lists, such as
+  the `reducedDim()` of a `SingleCellExperiment` with zero columns, was cast to
+  `DOUBLE[0]`, which DuckDB refuses ("ARRAY type size must be at least 1"), and
+  `[[` then failed with `subscript out of bounds`; BiocDuckDB's `readParquet()`
+  failed the same way on a package that its own `writeParquet()` had written. The
+  column is now a `DuckDBEmbeddings` with `ncol(x)` 0 and `as.matrix()` gives an
+  n x 0 matrix with the row names. A column whose lists are not all empty is still
+  a list column.
+- `x[, integer(0)]` of a `DuckDBEmbeddings` can be collected. It wrote
+  `array_value()`, which DuckDB refuses, and `as.matrix()` failed.
+
 # DuckDBDataFrame 1.0.11
 
 ## Behavior changes

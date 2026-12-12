@@ -250,8 +250,12 @@ setMethod("extractCOLS", "DuckDBEmbeddings", function(x, i) {
     tbl <- x@table
     datacols <- tbl@datacols
 
-    extracts <- lapply(i, function(idx) call("array_extract", datacols[[1L]], idx))
-    datacols[[1L]] <- as.call(c(as.name("array_value"), extracts))
+    if (length(i) == 0L) {
+        datacols[[1L]] <- .zeroWidthExpr()
+    } else {
+        extracts <- lapply(i, function(idx) call("array_extract", datacols[[1L]], idx))
+        datacols[[1L]] <- as.call(c(as.name("array_value"), extracts))
+    }
     tbl <- replaceSlots(tbl, datacols = datacols, check = FALSE)
     replaceSlots(x, table = tbl, ncol = length(i), check = FALSE)
 })
@@ -288,7 +292,7 @@ setMethod("[", "DuckDBEmbeddings", function(x, i, j, ..., drop = TRUE) {
 #' @importFrom S4Vectors as.matrix
 setMethod("as.matrix", "DuckDBEmbeddings", function(x, ...) {
     df <- as.data.frame(x@table, optional = TRUE)
-    mat <- df[[1L]]
+    mat <- if (x@ncol == 0L) matrix(numeric(), nrow(df), 0L) else df[[1L]]
 
     keyvals <- df[[ncol(df)]]
     if (!has_row_number(x@table)) {

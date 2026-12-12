@@ -367,7 +367,11 @@ setMethod("[[", "DuckDBDataFrame", function(x, i, j, ...) {
     schema <- .get_duckdb_schema(table@conn, table@datacols)
     colname <- names(table@datacols)[1L]
     coltype <- .duckdb_container_type(schema[[colname]])
-    if (grepl("^list<.*>$", coltype)) {
+    zero <- .zeroWidthType(table@datacols[[1L]])
+    if (!is.na(zero)) {
+        .new_DuckDBEmbeddings(table, sprintf("array<%s,0>", tolower(zero)),
+                              metadata = as.list(mcols(column)))
+    } else if (grepl("^list<.*>$", coltype)) {
         .new_DuckDBAtomicList(table, coltype, metadata = as.list(mcols(column)))
     } else if (grepl("^array<(double|float|real|decimal),\\d+>$", coltype)) {
         .new_DuckDBEmbeddings(table, coltype, metadata = as.list(mcols(column)))
