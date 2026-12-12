@@ -136,12 +136,26 @@ test_that("a directory with parquet files and an incomplete marker is still refu
 test_that("secrets of a URL are taken out of a message", {
     redact <- redactSecrets
     expect_identical(redact("http://user:PASSW0RD@host:9/pkg"), "http://***@host:9/pkg")
+    # no value of a URL's query or fragment is kept: a list of the names of the
+    # parameters that hold a secret cannot be complete
     expect_identical(redact("https://h/p?a=1&X-Amz-Signature=SIGSECRET&b=2"),
-                     "https://h/p?a=1&X-Amz-Signature=***&b=2")
+                     "https://h/p?a=***&X-Amz-Signature=***&b=***")
+    for (key in c("client_secret", "refresh_token", "id_token", "auth_token", "password",
+                  "secret", "sas", "code", "anything_else")) {
+        expect_identical(redact(sprintf("https://h/p?%s=abc", key)),
+                         sprintf("https://h/p?%s=***", key), info = key)
+    }
+    expect_identical(redact("https://h/p#access_token=abc&state=x"),
+                     "https://h/p#access_token=***&state=***")
+    # a password with a "/" in it, which a secret key of AWS has, and a port, which is not one
+    expect_identical(redact("s3://AKIA:Sec/ret+key@bkt/x"), "s3://***@bkt/x")
+    expect_identical(redact("https://host:8080/path@v1"), "https://host:8080/path@v1")
+    expect_identical(redact("an error at https://h/p?sig=Q (retrying)"),
+                     "an error at https://h/p?sig=*** (retrying)")
     expect_identical(redact("s3://bucket/key?X-Amz-Security-Token=TOK"),
                      "s3://bucket/key?X-Amz-Security-Token=***")
     # a path that was escaped for a glob keeps its shape
-    expect_identical(redact("https://h/p[?]sig=Q&a=1"), "https://h/p[?]sig=***&a=1")
+    expect_identical(redact("https://h/p[?]sig=Q&a=1"), "https://h/p[?]sig=***&a=***")
     expect_identical(redact("TOKEN=x?key=ABC"), "TOKEN=x?key=***")
     # text without a secret is not changed
     for (txt in c("s3://bucket/path@v1/data", "/local/dir?x=1", "no url at all",

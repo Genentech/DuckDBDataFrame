@@ -10,18 +10,35 @@
 .SECRET_QUERY_KEYS <- paste0(
     "X-Amz-Signature|X-Amz-Credential|X-Amz-Security-Token|X-Goog-Signature|",
     "X-Goog-Credential|AWSAccessKeyId|Signature|sig|sv|se|sp|token|access_token|",
-    "sas_token|api_key|apikey|key")
+    "sas_token|api_key|apikey|key|client_secret|refresh_token|id_token|auth_token|",
+    "password|passwd|secret|sas|authorization|credential")
 
 #' @export
 #' @rdname parquet-io
 #' @examples
 #' redactSecrets("could not read https://user:pw@host/p?X-Amz-Signature=abc&a=1")
 redactSecrets <- function(text) {
+    ok <- !is.na(text)
+    if (any(ok)) {
+        urls <- text[ok]
+        found <- gregexpr("[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]'\"]+", urls, perl = TRUE)
+        regmatches(urls, found) <- lapply(regmatches(urls, found), function(u) {
+            vapply(u, .redactUrl, "", USE.NAMES = FALSE)
+        })
+        text[ok] <- urls
+    }
     text <- gsub("(://)[^/@[:space:]'\"]+@", "\\1***@", text, perl = TRUE)
     # the "?" can be "[?]" in a path that was escaped for a glob
     text <- gsub(sprintf("((?:[?&]|\\[\\?\\])(?:%s)=)[^&[:space:]'\"]*", .SECRET_QUERY_KEYS),
                  "\\1***", text, perl = TRUE, ignore.case = TRUE)
     text
+}
+
+.redactUrl <- function(u) {
+    u <- sub("^([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]'\"]+:(?!\\d+(?:/|$))[^@[:space:]'\"]*@",
+             "\\1***@", u, perl = TRUE)
+    u <- sub("^([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]'\"]+@", "\\1***@", u, perl = TRUE)
+    gsub("((?:[?&#]|\\[\\?\\])[^=&#[:space:]'\"]+=)[^&#[:space:]'\"]*", "\\1***", u, perl = TRUE)
 }
 
 .redactCondition <- function(e) {

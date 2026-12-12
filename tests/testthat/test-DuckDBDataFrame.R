@@ -718,3 +718,16 @@ test_that("single-bracket subsetting selects columns, as for a DataFrame", {
     # a name is a column name here, not a row name
     expect_error(df["no such column"], "invalid names")
 })
+
+test_that("transform() adds a column that is computed in DuckDB", {
+    path <- tempfile(fileext = ".parquet")
+    on.exit(unlink(path))
+    arrow::write_parquet(data.frame(id = c("a", "b", "c"), x = c(1, 2, 3)), path)
+    x <- DuckDBDataFrame(path, keycol = "id")
+    got <- transform(x, k = 1, y = x * 2)
+    expect_s4_class(got, "DuckDBDataFrame")
+    expect_identical(colnames(got), c("id", "x", "k", "y"))
+    expect_identical(as.data.frame(got)$k, c(1, 1, 1))
+    expect_identical(as.data.frame(got)$y, c(2, 4, 6))
+    expect_identical(colnames(x), c("id", "x"))
+})

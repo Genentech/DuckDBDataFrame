@@ -117,8 +117,8 @@ splitParquetPart(
 }
 \arguments{
 \item{text}{Character vector of messages or paths whose secrets (the user and
-password of a URL, a signature or a token in its query string) are taken out
-by \code{redactSecrets}.}
+password of a URL, and the value of every parameter of its query string or
+fragment) are taken out by \code{redactSecrets}.}
 
 \item{offset}{Non-negative integer scalar; global index shift for flat
 table append (\code{\link{validateAppendOffset}}).}

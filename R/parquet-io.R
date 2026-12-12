@@ -11,8 +11,8 @@
 #'   table append (\code{\link{validateAppendOffset}}).
 #' @param path Directory containing Parquet files or hive partitions.
 #' @param text Character vector of messages or paths whose secrets (the user and
-#'   password of a URL, a signature or a token in its query string) are taken out
-#'   by \code{redactSecrets}.
+#'   password of a URL, and the value of every parameter of its query string or
+#'   fragment) are taken out by \code{redactSecrets}.
 #' @param rows Logical; whether \code{resourceStamps} sums the rows of the
 #'   parts from their footers. \code{FALSE} counts the parts only and reads no
 #'   file.
@@ -268,7 +268,7 @@ parquetPartFiles <- function(path) {
                             all.files = TRUE, full.names = TRUE)
         # a directory that is named like a part is not a part
         files <- files[!dir.exists(files)]
-        return(sort(files, method = "radix"))
+        return(sort(enc2utf8(files), method = "radix"))
     }
     if (file.exists(path)) path else character()
 }

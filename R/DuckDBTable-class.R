@@ -824,6 +824,14 @@ setReplaceMethod("keydimnames", "DuckDBTable", function(x, value) {
         names(value) <- names(keycols)
     }
 
+    notkeys <- setdiff(names(value), names(keycols))
+    if (length(notkeys)) {
+        stop("the names of 'value' are the key columns of the object, ",
+             .formatNames(names(keycols)), ", and ", .formatNames(notkeys),
+             if (length(notkeys) == 1L) " is" else " are", " not one of them. ",
+             "The names of the dimnames of a DuckDB object are its key columns, ",
+             "and cannot be changed here", call. = FALSE)
+    }
     for (i in names(value)) {
         if (!is.null(value[[i]])) {
             names(keycols[[i]]) <- value[[i]]
@@ -894,8 +902,16 @@ setReplaceMethod("colnames", "DuckDBTable", function(x, value) {
                "string" = "character",
                "date" = "Date",
                "timestamp" =,
-               "time" = "POSIXct",
+               "timestamp with time zone" =,
+               "timestamp_s" =,
+               "timestamp_ms" =,
+               "timestamp_ns" = "POSIXct",
+               "time" =,
+               "time with time zone" =,
                "interval" = "difftime",
+               "uuid" = "character",
+               "struct" =,
+               "map" = "list",
                "blob" = "raw",
                "geometry_type" = "character",
                stop("unsupported DuckDB type: ", duckdb_type))
@@ -1314,12 +1330,42 @@ setValidity2("DuckDBTable", function(x) {
     gsub("([*?[])", "[\\1]", x)
 }
 
-.wrapFile <- function(x, read) {
+.wrapFile <- function(x, read, hive = NULL) {
     x <- sprintf("'%s'", escapeSQLPath(x))
     if (length(x) > 1L) {
         x <- sprintf("[%s]", paste(x, collapse = ", "))
     }
+    if (!is.null(hive)) {
+        x <- sprintf("%s, hive_partitioning = %s", x, if (hive) "true" else "false")
+    }
     sprintf("%s(%s)", read, x)
+}
+
+.squeezeSlashes <- function(x) gsub("(?<!:)/+", "/", x, perl = TRUE)
+
+.hivePartitioned <- function(files, root) {
+    root <- sub("/+$", "", .squeezeSlashes(root))
+    dirs <- .squeezeSlashes(dirname(files))
+    inside <- grepl("=", substring(dirs, nchar(root) + 1L), fixed = TRUE)
+    if (all(inside)) TRUE else if (!any(inside)) FALSE else NULL
+}
+
+.commonDir <- function(files) {
+    parts <- strsplit(dirname(files), "/", fixed = TRUE)
+    common <- character()
+    for (i in seq_len(min(lengths(parts)))) {
+        at <- unique(vapply(parts, `[[`, "", i))
+        if (length(at) != 1L) break
+        common <- c(common, at)
+    }
+    paste(common, collapse = "/")
+}
+
+.explicitHive <- function(x) {
+    if (any(grepl("[*?[]", x) & !file.exists(x))) {
+        return(NULL)
+    }
+    .hivePartitioned(x, .commonDir(x))
 }
 
 .INCOMPLETE_MARKER <- "_INCOMPLETE"
@@ -1353,7 +1399,7 @@ setValidity2("DuckDBTable", function(x) {
     if (any(squeeze(listed) == squeeze(file.path(x, .INCOMPLETE_MARKER)))) {
         .stopIncomplete(x)
     }
-    files <- sort(listed[.isParquetName(listed)], method = "radix")
+    files <- sort(enc2utf8(listed[.isParquetName(listed)]), method = "radix")
     if (!length(files)) {
         .stopMissing(x, "has no Parquet files")
     }
@@ -1363,19 +1409,23 @@ setValidity2("DuckDBTable", function(x) {
 #' @importFrom S4Vectors isSingleString
 .wrapConn <- function(x) {
     if (all(grepl("(?i)\\.(csv|tsv)(\\.gz)?$", x))) {
-        x <- .wrapFile(.literalIfFile(x), "read_csv")
+        hive <- .explicitHive(x)
+        x <- .wrapFile(.literalIfFile(x), "read_csv", hive)
     } else if (all(.isParquetName(x))) {
-        x <- .wrapFile(.literalIfFile(x), "read_parquet")
+        hive <- .explicitHive(x)
+        x <- .wrapFile(.literalIfFile(x), "read_parquet", hive)
     } else if (isSingleString(x) && .isRemotePath(x)) {
             files <- .remoteParquetFiles(x)
-            x <- .wrapFile(.escapeGlob(files), "read_parquet")
+            x <- .wrapFile(.escapeGlob(files), "read_parquet", .hivePartitioned(files, x))
     } else if (isSingleString(x) && dir.exists(x)) {
             if (file.exists(file.path(x, .INCOMPLETE_MARKER))) {
                 .stopIncomplete(x)
             }
             files <- parquetPartFiles(x)
             if (length(files)) {
-                x <- .wrapFile(.partGlob(x, files), "read_parquet")
+                hive <- .hivePartitioned(files, x)
+                pattern <- if (grepl("\\", x, fixed = TRUE)) .escapeGlob(files) else .partGlob(x, files)
+                x <- .wrapFile(pattern, "read_parquet", hive)
             } else {
                 .stopMissing(x, "has no Parquet files")
             }
@@ -1424,7 +1474,9 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
     cols <- NULL
     if (is.character(conn)) {
         path <- conn
-        actual <- try(colnames(open_dataset(path)), silent = TRUE)
+        if (!(isSingleString(path) && .isRemotePath(path))) {
+            actual <- try(colnames(open_dataset(path)), silent = TRUE)
+        }
         if (inherits(actual, "try-error")) {
             actual <- NULL
         }
@@ -1481,6 +1533,16 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
     # decimal), reusing the schema fetched just below.
     full_schema <- toupper(.get_duckdb_schema(conn, datacols))
     .warn_lossy_widetypes(full_schema)
+
+    # An integer of 8 or 16 bits is an R integer, and DuckDB computes with it in
+    # its own width, so u8 * 2L overflowed at 128. They are 32-bit integers here.
+    narrow <- names(full_schema)[full_schema %in% c("TINYINT", "SMALLINT", "UTINYINT", "USMALLINT")]
+    for (col in narrow) {
+        conn <- mutate(conn, !!!as.list(datacols[col]))
+        cast <- sql(sprintf("CAST(%s AS INTEGER)", dbQuoteIdentifier(conn$src$con, col)))
+        conn <- mutate(conn, !!!setNames(list(cast), col))
+        datacols[[col]] <- as.name(col)
+    }
 
     # Cast fixed-length LIST[] to ARRAY[] for embeddings
     schema <- full_schema
