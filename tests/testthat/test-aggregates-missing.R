@@ -145,6 +145,70 @@ test_that("quantile, IQR and mad follow base R for NA and NaN", {
     }
 })
 
+# DuckDB 2.0.1 leaves a NaN out of the statistics of a Parquet row group when it
+# is the first value of the group, and then folds isnan() and the comparisons on
+# the column to the statistics. The aggregates must not depend on how the file
+# was written: with or without statistics, one row group or many, a NaN first or
+# last in a group.
+test_that("min, var, sd, median and mad follow base R whatever the Parquet statistics say", {
+    datasets <- list(nan_first = c(NaN, 2, 3, 5), nan_first_equal = c(NaN, 2, 2),
+                     nan_mid = c(2, NaN, 3, 5), nan_last = c(2, 3, 5, NaN),
+                     nan_and_na = c(NaN, NA, 2, 3), nan_inf = c(NaN, Inf, -Inf, 1),
+                     clean = c(0.1 + 0.2, 0.3, 0.1))
+    exprs <- c("min(x%s)", "var(x%s)", "sd(x%s)", "median(x%s)", "mad(x%s)")
+    for (nm in names(datasets)) {
+        v <- datasets[[nm]]
+        for (statistics in c(TRUE, FALSE)) for (chunk in c(length(v), 2L)) {
+            path <- tempfile(fileext = ".parquet")
+            on.exit(unlink(path), add = TRUE)
+            arrow::write_parquet(data.frame(id = seq_along(v), x = v), path,
+                                 chunk_size = chunk, write_statistics = statistics)
+            tbl <- DuckDBDataFrame(path, datacols = "x", keycol = "id")
+            for (na.rm in c(FALSE, TRUE)) for (e in exprs) {
+                txt <- sprintf(e, paste0(", na.rm = ", na.rm))
+                want <- suppressWarnings(eval(parse(text = txt), list(x = v)))
+                for (obj in list(tbl[["x"]])) {
+                    got <- suppressWarnings(eval(parse(text = txt), list(x = obj)))
+                    expect_true(.same_aggregate(got, want, arbitrary = nm == "nan_and_na"),
+                                info = sprintf("%s: %s, statistics %s, chunk %d", nm, txt, statistics, chunk))
+                }
+            }
+        }
+    }
+})
+
+test_that("quantile sends every probability in one query and returns base R's answer", {
+    set.seed(9)
+    v <- c(runif(1000), 3, 7)
+    fx <- .aggr_table(v)
+    on.exit(unlink(fx$path))
+    x <- fx$df[["x"]]
+    # 0.1 * 1000 is exactly 100 in a double and 100.00000000000001 as a decimal:
+    # the probabilities must reach quantile_disc as doubles, not as decimals
+    probs <- c(0.1, 0.7, 0.9, 1 / 3, 0.25)
+    expect_equal(quantile(x, probs, type = 1), quantile(v, probs, type = 1))
+    expect_equal(quantile(x, probs, type = 7), quantile(v, probs, type = 7))
+    expect_equal(quantile(x, seq(0, 1, 0.01), type = 7), quantile(v, seq(0, 1, 0.01), type = 7))
+    expect_equal(quantile(x, c(0.5, 0.5, 0.1), names = FALSE), quantile(v, c(0.5, 0.5, 0.1), names = FALSE))
+    expect_equal(quantile(x, c(NA, 0.5)), quantile(v, c(NA, 0.5)))
+    expect_length(quantile(x, numeric(0)), 0L)
+    expect_error(quantile(x, 1.5), "outside")
+    # nothing left to rank gives NA for every probability, as in base R
+    for (u in list(c(NaN, NaN), rep(NA_real_, 3), numeric(0))) {
+        y <- .aggr_table(u)
+        on.exit(unlink(y$path), add = TRUE)
+        expect_equal(quantile(y$df[["x"]], c(0.25, 0.75), na.rm = TRUE),
+                     quantile(u, c(0.25, 0.75), na.rm = TRUE))
+    }
+    # a NaN or NA is an error unless na.rm = TRUE, whatever the statistics say
+    path <- tempfile(fileext = ".parquet")
+    on.exit(unlink(path), add = TRUE)
+    arrow::write_parquet(data.frame(id = 1:4, x = c(NaN, 2, 3, 5)), path, chunk_size = 4L)
+    z <- DuckDBDataFrame(path, datacols = "x", keycol = "id")[["x"]]
+    expect_error(quantile(z), "missing values and NaN's not allowed")
+    expect_equal(quantile(z, na.rm = TRUE), quantile(c(NaN, 2, 3, 5), na.rm = TRUE))
+})
+
 test_that("sum of an integer column is an integer, as in base R", {
     v <- c(3L, 1L, NA, 7L)
     fx <- .aggr_table(v)

@@ -1,3 +1,32 @@
+# DuckDBDataFrame 1.0.14
+
+## Performance
+
+- `head()` and `rbind()` of tables with a row-number key no longer count the rows of
+  the result with a query: the count follows from the rows that were kept. A row subset
+  by position is a few `BETWEEN` tests where it was an `IN` list with every position as
+  a literal, so a query built on `x[-1, ]` is a small SQL text (`head(x[-1, ], 5)` on a
+  large table went from 24 s to 0.15 s).
+- A set of keys that is used again is found in the cache of key tables without its
+  table being described again, and the cache key of a character set is made in radix
+  order.
+- `x[[name]]` of a table whose columns were described whole does not describe the
+  column again, the row-number key values are read as the database has them, and
+  mapping stored keys to names is one `match()`.
+- Opening a Parquet or CSV source no longer sends a statement that always fails.
+- `quantile()` of a column for many probabilities is one `quantile_cont` over a list
+  of probabilities, not one aggregate for each probability.
+- The Morton code of the host is computed with a table of spread bits.
+
+## Bug fixes
+
+- `rbind(x, head(y, n))` returned the wrong rows: dbplyr put the `LIMIT` of one side
+  after the union. A side with a limit is now a subquery.
+- A subset by position with an empty position set no longer keeps every row.
+- `quantile()` of a column that is all `NaN`, all `NA` or empty is `NA`.
+- The aggregates of a column with `NaN` guard against `NaN` on the aggregate, which
+  keeps the result when DuckDB folds `isnan()` using Parquet statistics.
+
 # DuckDBDataFrame 1.0.13
 
 ## Behavior changes

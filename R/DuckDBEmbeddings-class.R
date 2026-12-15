@@ -299,7 +299,7 @@ setMethod("as.matrix", "DuckDBEmbeddings", function(x, ...) {
         keycol <- x@table@keycols[[1L]]
         o <- order(match(keyvals, unname(keycol)))
         mat <- mat[o, , drop = FALSE]
-        rownames(mat) <- unname(.map_keycol_names(keycol, keyvals[o]))
+        rownames(mat) <- .map_keycol_names(keycol, keyvals[o], named = FALSE)
     } else {
         mat <- mat[order(as.numeric(keyvals)), , drop = FALSE]
     }

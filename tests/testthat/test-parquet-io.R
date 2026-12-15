@@ -263,6 +263,44 @@ test_that("clusterSort reorders in memory and is a permutation", {
     expect_identical(clusterSort(df, NULL), df)
 })
 
+test_that(".mortonCodeHost equals the bit-by-bit definition, with the table and without it", {
+    # the definition: bit i of coordinate j goes to bit n * i + j - 1 of the code
+    reference <- function(col_list, bits) {
+        n <- length(col_list)
+        quant <- lapply(col_list, function(v) {
+            finite <- v[is.finite(v)]
+            if (!length(finite)) return(rep(0, length(v)))
+            vmin <- min(finite); vmax <- max(finite)
+            if (vmax <= vmin) return(rep(0, length(v)))
+            v[!is.finite(v)] <- vmin
+            floor(pmin(pmax((v - vmin) / (vmax - vmin) * (2^bits - 1), 0), 2^bits - 1))
+        })
+        code <- numeric(length(col_list[[1L]]))
+        for (i in seq_len(bits) - 1L) for (j in seq_len(n))
+            code <- code + ((quant[[j]] %/% 2^i) %% 2) * (2^(n * i + (j - 1L)))
+        code
+    }
+    set.seed(4)
+    n <- 5000
+    mk <- function() { v <- runif(n, -50, 50); v[sample(n, 8)] <- c(NA, NaN, Inf, -Inf, NA, NaN, Inf, -Inf); v }
+    x <- mk(); y <- mk(); z <- mk(); w <- mk()
+    f <- DuckDBDataFrame:::.mortonCodeHost
+    for (case in list(list(list(x, y), 16L), list(list(x, y, z), 16L), list(list(x, y, z), 17L),
+                      list(list(x, y, z, w), 13L), list(list(x, y), 8L), list(list(x, y), 1L),
+                      list(list(x, y), 20L), list(list(x), 16L),
+                      list(list(x, y, z), 18L), list(list(x, y), 24L))) {   # the last two keep the loop
+        expect_identical(f(case[[1L]], case[[2L]]), reference(case[[1L]], case[[2L]]),
+                         info = sprintf("%d columns, %d bits", length(case[[1L]]), case[[2L]]))
+    }
+    # constant, all non-finite, empty and one-row columns, and a range that overflows
+    expect_identical(f(list(rep(3, 9), rep(1, 9)), 16L), reference(list(rep(3, 9), rep(1, 9)), 16L))
+    expect_identical(f(list(rep(NA_real_, 4), rep(NaN, 4)), 16L), rep(0, 4))
+    expect_identical(f(list(numeric(0), numeric(0)), 16L), numeric(0))
+    expect_identical(f(list(2, 5), 16L), 0)
+    expect_identical(f(list(c(-1e308, 1e308, 0), c(1, 2, 3)), 16L),
+                     reference(list(c(-1e308, 1e308, 0), c(1, 2, 3)), 16L))
+})
+
 test_that("clusterSort composite key groups by `by=` prefix then clusters within", {
     set.seed(1)
     n <- 1200
