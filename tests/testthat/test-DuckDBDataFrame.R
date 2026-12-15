@@ -512,6 +512,49 @@ test_that("rbind works for row-number-keyed DuckDBDataFrame", {
     expect_equal(sum(!is.na(df3[["qsec"]])), nrow(mtcars_df))
 })
 
+test_that("rbind does not let the LIMIT of its last side cut the union", {
+    # dbplyr renders a LIMIT of one side of a UNION ALL after the union, so the
+    # last side's head() cut the whole result: a silent wrong answer
+    a <- DuckDBDataFrame(mtcars_parquet)
+    sub <- a[a$cyl == 4, ]
+    last <- rbind(a, head(sub, 5L))
+    expect_identical(nrow(last), nrow(mtcars_df) + 5L)
+    expect_identical(nrow(as.data.frame(last)), nrow(mtcars_df) + 5L)
+})
+
+test_that("rbind keeps the rows of a side that is cut by head()", {
+    # any other side's LIMIT, rendered before the UNION ALL, was a syntax error
+    a <- DuckDBDataFrame(mtcars_parquet)
+    sub <- a[a$cyl == 4, ]
+    n_sub <- sum(mtcars_df$cyl == 4)
+    models <- function(x) sort(as.data.frame(x)[["model"]])
+    first5 <- mtcars_df$model[1:5]
+    sub5 <- head(mtcars_df$model[mtcars_df$cyl == 4], 5L)
+
+    both <- rbind(head(a, 5L), head(sub, 5L))
+    expect_identical(nrow(both), 10L)
+    expect_identical(nrow(as.data.frame(both)), 10L)
+    expect_identical(models(both), sort(c(first5, sub5)))
+
+    # the cut side first, and in the middle of three
+    first <- rbind(head(a, 5L), sub)
+    expect_identical(nrow(as.data.frame(first)), 5L + n_sub)
+    middle <- rbind(head(a, 2L), head(sub, 3L), head(a, 4L))
+    expect_identical(nrow(middle), 9L)
+    expect_identical(nrow(as.data.frame(middle)), 9L)
+
+    # a bound result that is cut and bound again
+    again <- rbind(both, head(a, 2L))
+    expect_identical(nrow(again), 12L)
+    expect_identical(nrow(as.data.frame(again)), 12L)
+    expect_identical(nrow(as.data.frame(head(both, 7L))), 7L)
+
+    # a side with different columns and a cut
+    narrow <- rbind(head(a[, c("model", "mpg")], 3L), head(a, 4L))
+    expect_identical(nrow(as.data.frame(narrow)), 7L)
+    expect_identical(sum(is.na(as.data.frame(narrow)[["cyl"]])), 3L)
+})
+
 test_that("rbind merges matching collevels and errors on conflicting ones", {
     dfA <- data.frame(id = 1:3, grp = c("a", "b", "a"))
     dfB <- data.frame(id = 4:5, grp = c("a", "b"))

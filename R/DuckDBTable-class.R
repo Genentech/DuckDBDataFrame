@@ -399,25 +399,28 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
 #
 # Repeated calls with the *same* (col_name, set) -- e.g. re-filtering the same
 # large key subset across several tblconn() calls on one object -- reuse the
-# same registered table via a content-keyed cache on the shared connection's
-# .duckdb environment, rather than registering (and never unregistering) a
-# fresh one every time; releaseDuckDBConn() clears the cache, since a name
-# registered on a since-closed connection fails immediately if reused.
+# same registered table (and its lazy table, which is not described again) via
+# a content-keyed cache on the shared connection's .duckdb environment, rather
+# than registering (and never unregistering) a fresh one every time;
+# releaseDuckDBConn() clears the cache, since a name registered on a
+# since-closed connection fails immediately if reused.
 #' @importFrom dplyr tbl
 #' @importFrom duckdb duckdb_register
 #' @importFrom rlang hash
 .register_key_table <- function(conn, col_name, set) {
     db_con <- conn$src$con
-    cache_key <- paste0(col_name, ":", hash(sort(set)))
-    temp_name <- .duckdb$key_table_cache[[cache_key]]
-    if (is.null(temp_name)) {
+    cache_key <- paste0(col_name, ":",
+                        hash(if (is.character(set)) sort(set, method = "radix") else sort(set)))
+    cached <- .duckdb$key_table_cache[[cache_key]]
+    if (is.null(cached) || !identical(cached$src$con, db_con)) {
         temp_name <- .next_temp_table_name(paste0("temp_filter_", col_name))
         temp_df <- data.frame(key = set)
         names(temp_df) <- col_name
         duckdb_register(db_con, temp_name, temp_df)
-        .duckdb$key_table_cache[[cache_key]] <- temp_name
+        cached <- tbl(db_con, temp_name)
+        .duckdb$key_table_cache[[cache_key]] <- cached
     }
-    tbl(db_con, temp_name)
+    cached
 }
 
 # A row-number-keyed table's actual row-number values are NOT always
@@ -448,7 +451,8 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
 
 .currentKeyValues <- function(x) {
     if (has_row_number(x)) {
-        return(.canonical_row_number_values(rownames(x)))
+        return(.canonical_row_number_values(
+            pull(select(x@conn, !!as.name(names(x@keycols))))))
     }
     keys <- x@keycols[[1L]]
     if (is.null(keys)) rownames(x) else unname(keys)
@@ -560,12 +564,15 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
 
 # Map database keycol values to potentially aliased R rownames
 #' @importFrom stats setNames
-.map_keycol_names <- function(keycol, values) {
+.map_keycol_names <- function(keycol, values, named = TRUE) {
     if (!.hasKeyLabels(keycol)) {
         values
     } else {
-        mapping <- setNames(names(keycol), keycol)
-        mapping[as.character(values)]
+        res <- names(keycol)[bit64::match(values, unname(keycol))]
+        if (named) {
+            names(res) <- as.character(values)
+        }
+        res
     }
 }
 
@@ -606,17 +613,26 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
 # Determine if a stored key set and a query result's materialized names form a
 # clean 1:1 correspondence (same multiset, no duplicates on either side)
 .storedKeysBijective <- function(keys, nm) {
-    length(keys) == length(nm) &&
-        !anyDuplicated(keys) && !anyDuplicated(nm) &&
-        setequal(keys, nm)
+    !is.null(.storedKeyOrder(keys, nm))
+}
+
+# The positions in 'nm' of the stored 'keys' when the two are a clean 1:1
+# correspondence, else NULL.
+.storedKeyOrder <- function(keys, nm) {
+    if (length(keys) != length(nm)) {
+        return(NULL)
+    }
+    m <- match(keys, nm)
+    if (all(tabulate(m, length(m)) == 1L)) m else NULL
 }
 
 # Reorder a query-materialized, query-labeled result into an object's canonical
 # (stored-key) row order WITHOUT relabelling.
 .reindexByStoredKeys <- function(result, keys) {
-    if (.storedKeysBijective(keys, names(result))) {
+    m <- .storedKeyOrder(keys, names(result))
+    if (!is.null(m)) {
         # by position, not by name: indexing by name cannot find a "" key
-        result[match(keys, names(result))]
+        if (is.unsorted(m)) result[m] else result
     } else {
         result
     }
@@ -976,6 +992,17 @@ setReplaceMethod("colnames", "DuckDBTable", function(x, value) {
                 .duckdb$schema_cache$entries <- c(entries[i], entries[-i])
             }
             return(entry$schema)
+        }
+    }
+    nms <- names(datacols)
+    if (length(nms) == 0L || anyDuplicated(nms)) {
+        return(NULL)
+    }
+    for (i in seq_along(entries)) {
+        entry <- entries[[i]]
+        if (all(nms %in% names(entry$schema)) && !anyDuplicated(names(entry$datacols)) &&
+            identical(entry$datacols[nms], datacols) && identical(entry$conn, conn)) {
+            return(entry$schema[nms])
         }
     }
     NULL
@@ -1482,7 +1509,11 @@ function(conn, datacols = colnames(conn), keycols = NULL, dimtbls = NULL, type =
         }
         what <- sprintf("open '%s'", redactSecrets(paste(path, collapse = "', '")))
         cols <- .withDuckDBError({
-            conn <- tbl(acquireDuckDBConn(), .wrapConn(path))
+            src <- .wrapConn(path)
+            if (isSingleString(src) && grepl("^read_(parquet|csv)\\(", src)) {
+                src <- sql(paste0("FROM ", src))
+            }
+            conn <- tbl(acquireDuckDBConn(), src)
             colnames(conn)
         }, what)
     } else if (is(conn, "DuckDBTable")) {
@@ -1653,19 +1684,27 @@ all.equal.DuckDBTable <- function(target, current, check.datacols = FALSE, ...) 
 # exactly 1..n; after an earlier subset, positions are mapped to keys by rank.
 #' @importFrom bit64 as.integer64
 #' @importFrom dbplyr window_order
-#' @importFrom dplyr all_of filter mutate n pull select summarize
+#' @importFrom dplyr all_of collect filter mutate n select summarize
 #' @importFrom stats setNames
 .filter_row_positions <- function(conn, keycol_name, pos) {
     key <- as.name(keycol_name)
     aggr <- list(n = call("n"), top = call("max", key, na.rm = TRUE))
-    stats <- summarize(conn, !!!aggr)
-    if (isTRUE(pull(stats, "n") == pull(stats, "top"))) {
-        return(filter(conn, !!call("%in%", key, as.integer64(pos))))
+    stats <- collect(summarize(conn, !!!aggr))
+    select_pos <- function(col) {
+        ranges <- .find_contiguous_ranges(pos)
+        if (length(ranges) > 0L && length(ranges) <= .KEY_FILTER_JOIN_THRESHOLD) {
+            .build_range_filter(conn, as.character(col), ranges)
+        } else {
+            call("%in%", col, as.integer64(pos))
+        }
+    }
+    if (isTRUE(stats[["n"]] == stats[["top"]])) {
+        return(filter(conn, !!select_pos(key)))
     }
     pos_name <- freshName(colnames(conn), "__position__")
     conn <- window_order(conn, !!key)
     conn <- mutate(conn, !!!setNames(list(call("row_number")), pos_name))
-    conn <- filter(conn, !!call("%in%", as.name(pos_name), as.integer64(pos)))
+    conn <- filter(conn, !!select_pos(as.name(pos_name)))
     conn <- select(conn, -all_of(pos_name))
     # window_order() persists and would reorder later row_number() calls
     window_order(conn)
@@ -1748,7 +1787,7 @@ all.equal.DuckDBTable <- function(target, current, check.datacols = FALSE, ...) 
                 pos <- .row_positions(sub, x, k)
                 if (has_row_number(x)) {
                     conn <- .filter_row_positions(conn, k, pos)
-                    keycols[[1L]] <- set_row_number(conn)
+                    keycols[[1L]] <- c(NA_integer64_, -as.integer64(length(pos)))
                 } else {
                     keycols[[k]] <- keycols[[k]][pos]
                 }
@@ -1815,7 +1854,11 @@ setMethod("extractCOLS", "DuckDBTable", function(x, i) {
 .head_conn <- function(x, n) {
     conn <- head(x@conn, n)
     keycols <- x@keycols
-    keycols[[1L]] <- set_row_number(conn)
+    keycols[[1L]] <- if (is.finite(n) && n >= 0) {
+        c(NA_integer64_, -min(as.integer64(n), -keycols[[1L]][2L]))
+    } else {
+        set_row_number(conn)
+    }
     replaceSlots(x, conn = conn, keycols = keycols, check = FALSE)
 }
 
@@ -1865,6 +1908,18 @@ setMethod("tail", "DuckDBTable", function(x, n = 6L, ...) {
 ### Binding
 ###
 
+#' @importFrom dplyr all_of mutate select
+#' @importFrom stats setNames
+.as_union_branch <- function(conn) {
+    if (is.null(conn$lazy_query$limit)) {
+        return(conn)
+    }
+    cols <- colnames(conn)
+    tmp <- freshName(cols, "__branch__")
+    conn <- mutate(conn, !!!setNames(list(0L), tmp))
+    select(conn, all_of(cols))
+}
+
 #' @export
 #' @importFrom S4Vectors classNameForDisplay bindROWS
 #' @importFrom dbplyr bind_queries
@@ -1891,7 +1946,7 @@ function(x, objects = list(), use.names = TRUE, ignore.mcols = FALSE, check = TR
     # Resolve each side's pending 'datacols' transformations via tblconn(),
     # then drop its own row-number keycol column before unioning
     tbls <- lapply(tables, function(obj) {
-        select(tblconn(obj), !!!lapply(names(obj@datacols), as.name))
+        .as_union_branch(select(tblconn(obj), !!!lapply(names(obj@datacols), as.name)))
     })
     conn <- do.call(bind_queries, tbls)
 
@@ -1902,7 +1957,8 @@ function(x, objects = list(), use.names = TRUE, ignore.mcols = FALSE, check = TR
     # with a real (possibly NULL-filled) column name.
     keycol_name <- tail(make.unique(c(cols, names(x@keycols)), sep = "_"), 1L)
     conn <- mutate(conn, !!!setNames(list(call("row_number")), keycol_name))
-    keycols <- setNames(list(set_row_number(conn)), keycol_name)
+    nrows <- sum(vapply(tables, function(obj) -as.numeric(obj@keycols[[1L]][2L]), 0))
+    keycols <- setNames(list(c(NA_integer64_, -as.integer64(nrows))), keycol_name)
 
     # A shared column name must be a factor with the SAME 'collevels' entry
     # (or not a factor at all) in every table that supplies it

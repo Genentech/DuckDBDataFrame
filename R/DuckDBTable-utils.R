@@ -805,13 +805,14 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
         call(">", call("coalesce", call("sum", call("as.integer", test), na.rm = TRUE), 0L), 0L)
     }
     can_nan <- .aggrCanHoldNaN(x)
-    missing <- call("is.na", y)
+    has_na <- count_of(call("is.na", y))
+    has_nan <- call("coalesce", call("isnan", call("max", call("+", y, 0.0), na.rm = TRUE)), FALSE)
     if (nan == "na" && can_nan) {
-        missing <- call("|", missing, .sqlIsNaN(y))
+        has_na <- call("|", has_na, has_nan)
     } else if (nan == "nan" && can_nan) {
-        stat <- call("ifelse", count_of(.sqlIsNaN(y)), .aggrSQL("NaN"), stat)
+        stat <- call("ifelse", has_nan, .aggrSQL("NaN"), stat)
     }
-    call("ifelse", count_of(missing), NA, stat)
+    call("ifelse", has_na, NA, stat)
 }
 
 #' @importFrom dplyr collect summarize
@@ -1043,10 +1044,6 @@ function(x, probs = seq(0, 1, 0.25), na.rm = FALSE, names = TRUE, type = 7, digi
     if (!isTRUE(na.rm) && !isFALSE(na.rm)) {
         stop("'na.rm' must be TRUE or FALSE")
     }
-    # as base R does, a missing value or NaN is an error unless na.rm = TRUE
-    if (!na.rm && anyNA(x)) {
-        stop("missing values and NaN's not allowed if 'na.rm' is FALSE")
-    }
     y <- x@datacols[[1L]]
     if (na.rm && .aggrCanHoldNaN(x)) {
         y <- call("ifelse", .sqlIsNaN(y), NA, y)
@@ -1058,11 +1055,27 @@ function(x, probs = seq(0, 1, 0.25), na.rm = FALSE, names = TRUE, type = 7, digi
     if (any(probs[ok] < -eps | probs[ok] > 1 + eps))
         stop("'probs' outside [0,1]")
     ans <- rep(NA_real_, length(probs))
+    aggr <- list()
     if (any(ok)) {
-        aggr <- lapply(pmax(0, pmin(1, probs[ok])), function(p) call(fun, y, p))
-        names(aggr) <- sprintf("__q%d__", seq_along(aggr))
-        ans[ok] <- unlist(.withDuckDBError(as.data.frame(summarize(tblconn(x, select = FALSE), !!!aggr)),
-                                           "compute a quantile"), use.names = FALSE)
+        p <- pmax(0, pmin(1, probs[ok]))
+        aggr[["__q__"]] <- call(fun, y, dplyr::sql(
+            sprintf("CAST('[%s]' AS DOUBLE[])", paste(sprintf("%.17g", p), collapse = ", "))))
+    }
+    if (!na.rm) {
+        aggr[["__anyna__"]] <- call("any", .isNaExpr(x@datacols[[1L]],
+                                                     coltypes(x)[[names(x@datacols)]]),
+                                    na.rm = TRUE)
+    }
+    if (length(aggr)) {
+        res <- .withDuckDBError(as.data.frame(summarize(tblconn(x, select = FALSE), !!!aggr)),
+                                "compute a quantile")
+        if (!na.rm && isTRUE(res[["__anyna__"]][[1L]])) {
+            stop("missing values and NaN's not allowed if 'na.rm' is FALSE")
+        }
+        if (any(ok)) {
+            qv <- as.numeric(unlist(res[["__q__"]][[1L]]))
+            ans[ok] <- if (length(qv) == sum(ok)) qv else NA_real_
+        }
     }
     if (names) {
         stopifnot(isSingleNumber(digits), digits >= 1)

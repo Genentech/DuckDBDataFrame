@@ -310,6 +310,7 @@ columnExtents <- function(conn, subquery_sql, cols) {
 # length(cols)*bits <= 52), mirroring the SQL generator so the two paths agree.
 .mortonCodeHost <- function(col_list, bits = 16L) {
     n <- length(col_list)
+    use_table <- n * bits <= 52 && bits >= 1 && bits <= 20 && bits == round(bits)
     quant <- lapply(col_list, function(v) {
         finite <- v[is.finite(v)]
         if (!length(finite)) return(rep(0, length(v)))
@@ -320,6 +321,15 @@ columnExtents <- function(conn, subquery_sql, cols) {
                    2^bits - 1))
     })
     code <- numeric(length(col_list[[1L]]))
+    if (use_table && !any(vapply(quant, anyNA, NA))) {
+        q <- seq_len(2^bits) - 1
+        tab <- numeric(length(q))
+        for (i in seq_len(bits) - 1L)
+            tab <- tab + ((q %/% 2^i) %% 2) * 2^(n * i)
+        for (j in seq_len(n))
+            code <- code + tab[as.integer(quant[[j]]) + 1L] * 2^(j - 1L)
+        return(code)
+    }
     for (i in seq_len(bits) - 1L) {
         bit <- 2^i
         for (j in seq_len(n))

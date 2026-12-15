@@ -1,9 +1,10 @@
 .duckdb <- new.env()
 .duckdb$drv <- NULL
-# Content-keyed cache of registered key-filter temp tables (see
-# .register_key_table() in DuckDBTable-class.R); must be invalidated whenever
-# the connection itself is released, since a registration on a since-closed
-# connection fails immediately and confusingly if reused on a new one.
+# Content-keyed cache of the lazy tables over registered key-filter temp tables
+# (see .register_key_table() in DuckDBTable-class.R); must be invalidated
+# whenever the connection itself is released, since a registration on a
+# since-closed connection fails immediately and confusingly if reused on a new
+# one.
 .duckdb$key_table_cache <- new.env()
 # Cache of canonical seq_len(n) vectors reused by .inject_vector() (see
 # .canonical_row_numbers() in DuckDBTable-class.R). Unlike key_table_cache
