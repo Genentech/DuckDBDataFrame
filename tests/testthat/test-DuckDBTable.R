@@ -405,6 +405,31 @@ test_that("a directory marked _INCOMPLETE is refused explicitly", {
     expect_identical(nrow(as.data.frame(DuckDBDataFrame(dir))), 3L)
 })
 
+test_that("integer keys farther apart than .Machine$integer.max stay two ranges", {
+    skip_if_not_installed("arrow")
+    # diff() of these keys is NA, and which(NA) used to drop the break, so the
+    # two keys became one BETWEEN and a row lying between them was kept too.
+    id <- c(-2147483647L, 0L, 2147483647L)
+    df <- data.frame(id = id, value = c(1, 2, 3))
+    tf <- tempfile(fileext = ".parquet")
+    on.exit(unlink(tf), add = TRUE)
+    arrow::write_parquet(df, tf)
+
+    ends <- c(id[1L], id[3L])
+    ranges <- DuckDBDataFrame:::.find_contiguous_ranges(ends)
+    expect_identical(ranges, list(c(ends[1L], ends[1L]), c(ends[2L], ends[2L])))
+    # a pair that really is contiguous, up against the top of the integer range
+    expect_length(DuckDBDataFrame:::.find_contiguous_ranges(c(2147483646L, 2147483647L)), 1L)
+
+    tbl <- DuckDBTable(tf, datacols = "value", keycols = list(id = ends))
+    expect_identical(sort(as.data.frame(tbl)$value), c(1, 3))
+
+    i64 <- bit64::as.integer64(c("-9223372036854775807", "0", "9223372036854775807"))
+    expect_length(DuckDBDataFrame:::.find_contiguous_ranges(i64[c(1L, 3L)]), 2L)
+    top <- bit64::as.integer64(c("9223372036854775806", "9223372036854775807"))
+    expect_length(DuckDBDataFrame:::.find_contiguous_ranges(top), 1L)
+})
+
 test_that("a small number of contiguous key ranges still uses the range filter correctly", {
     skip_if_not_installed("arrow")
     n <- 100L

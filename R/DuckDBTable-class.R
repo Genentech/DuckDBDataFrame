@@ -331,15 +331,25 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
     conn
 }
 
-# Find contiguous integer ranges in a sorted integer vector
-# Returns a list of c(start, end) pairs
+# Find contiguous integer ranges in a sorted integer vector.
+# Returns a list of c(start, end) pairs.
 .find_contiguous_ranges <- function(x) {
     if (length(x) == 0L) return(list())
     x <- sort(unique(x))
     if (length(x) == 1L) return(list(c(x, x)))
 
-    # Find break points where values are not consecutive
-    breaks <- which(diff(x) != 1L)
+    # A gap is not diff(). diff() of an integer overflows to NA once the gap
+    # exceeds .Machine$integer.max, and diff() of an integer64 does the same at
+    # its extremes. which(NA) then drops the break, so the two keys become one
+    # range and a BETWEEN keeps every row between them.
+    one <- if (is.integer(x)) {
+        1L
+    } else if (bit64::is.integer64(x)) {
+        bit64::as.integer64(1)
+    } else {
+        1
+    }
+    breaks <- which(x[-1L] != x[-length(x)] + one)
     starts <- c(1L, breaks + 1L)
     ends <- c(breaks, length(x))
 
