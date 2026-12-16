@@ -177,3 +177,28 @@ test_that("a table opened from a path is not first looked up by name", {
     expect_error(DuckDBDataFrame(file.path(tempdir(), "no-such-file.parquet")),
                  "DuckDB could not open")
 })
+
+test_that("scattered positions are a join, not an IN list, and keep the rows in order", {
+    f <- .engine_df(30000L); on.exit(unlink(f$path), add = TRUE)
+    x <- DuckDBDataFrame(f$path)
+    conn <- DuckDBDataFrame::acquireDuckDBConn()
+    DBI::dbExecute(conn, "SET threads = 4")
+    on.exit(DBI::dbExecute(conn, "SET threads = 1"), add = TRUE)
+    expected <- function(d, pos) { r <- d[pos, , drop = FALSE]; rownames(r) <- as.character(pos); r }
+    set.seed(11)
+    # every position of a table numbered 1..n, and of one that is not
+    pos <- sort(sample.int(nrow(x), 4000L))
+    r <- x[pos, ]
+    expect_identical(as.data.frame(r), expected(f$data, pos))
+    sql <- as.character(dbplyr::sql_render(tblconn(r)))
+    expect_lt(nchar(sql), 3000L)
+    w <- x[x$a > 50L, ]
+    ew <- f$data[f$data$a > 50L, ]
+    pos_w <- sort(sample.int(nrow(w), 3000L))
+    rw <- w[pos_w, ]
+    expect_identical(as.data.frame(rw), expected(ew, pos_w))
+    expect_lt(nchar(as.character(dbplyr::sql_render(tblconn(rw)))), 4000L)
+    # the number of rows and a second subset of the result
+    expect_identical(nrow(rw), length(pos_w))
+    expect_identical(as.data.frame(r[c(1L, 10L, 4000L), ]), expected(f$data, pos[c(1L, 10L, 4000L)]))
+})

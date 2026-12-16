@@ -1,3 +1,15 @@
+# DuckDBDataFrame 1.0.15
+
+## Performance
+
+- A subset by position of a table with a row-number key, where the positions are
+  many and scattered (the hits of an overlap query, say), joins the query to a table of
+  the positions where it wrote every position as a literal of an `IN` list. The SQL of
+  the result is a few hundred characters and not a megabyte, so it is written at once
+  and parsed each time the result is used (146,000 positions of 4 million rows: 0.57 s
+  to 0.01 s to build, and 1.2 s to 0.3 s to collect). A few runs of consecutive
+  positions are still a few `BETWEEN` tests, and a few positions an `IN` list.
+
 # DuckDBDataFrame 1.0.14
 
 ## Performance
