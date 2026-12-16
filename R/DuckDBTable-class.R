@@ -1682,7 +1682,26 @@ all.equal.DuckDBTable <- function(target, current, check.datacols = FALSE, ...) 
 # a data.frame, while the key column keeps the original row numbers so that
 # rownames() are preserved. The two coincide only while the keys are still
 # exactly 1..n; after an earlier subset, positions are mapped to keys by rank.
+# Keep the rows whose column 'col_name' is one of the positions 'pos' (increasing
+# and unique). A few runs of consecutive positions are a few BETWEEN tests, and
+# a few positions an IN list. Many scattered positions (the hits of an overlap
+# query, say) are a table of them joined to the query: as an IN list each of
+# them is a literal in the SQL of this query and of every query built on it,
+# which is slow to write and to parse each time the result is used.
 #' @importFrom bit64 as.integer64
+#' @importFrom dplyr filter semi_join
+.keep_positions <- function(conn, col_name, pos) {
+    ranges <- .find_contiguous_ranges(pos)
+    if (length(ranges) > 0L && length(ranges) <= .KEY_FILTER_JOIN_THRESHOLD) {
+        return(filter(conn, !!.build_range_filter(conn, col_name, ranges)))
+    }
+    if (length(pos) > .KEY_FILTER_JOIN_THRESHOLD) {
+        pos <- if (max(pos) <= .Machine$integer.max) as.integer(pos) else as.integer64(pos)
+        return(semi_join(conn, .register_key_table(conn, col_name, pos), by = col_name))
+    }
+    filter(conn, !!call("%in%", as.name(col_name), as.integer64(pos)))
+}
+
 #' @importFrom dbplyr window_order
 #' @importFrom dplyr all_of collect filter mutate n select summarize
 #' @importFrom stats setNames
@@ -1690,21 +1709,13 @@ all.equal.DuckDBTable <- function(target, current, check.datacols = FALSE, ...) 
     key <- as.name(keycol_name)
     aggr <- list(n = call("n"), top = call("max", key, na.rm = TRUE))
     stats <- collect(summarize(conn, !!!aggr))
-    select_pos <- function(col) {
-        ranges <- .find_contiguous_ranges(pos)
-        if (length(ranges) > 0L && length(ranges) <= .KEY_FILTER_JOIN_THRESHOLD) {
-            .build_range_filter(conn, as.character(col), ranges)
-        } else {
-            call("%in%", col, as.integer64(pos))
-        }
-    }
     if (isTRUE(stats[["n"]] == stats[["top"]])) {
-        return(filter(conn, !!select_pos(key)))
+        return(.keep_positions(conn, keycol_name, pos))
     }
     pos_name <- freshName(colnames(conn), "__position__")
     conn <- window_order(conn, !!key)
     conn <- mutate(conn, !!!setNames(list(call("row_number")), pos_name))
-    conn <- filter(conn, !!select_pos(as.name(pos_name)))
+    conn <- .keep_positions(conn, pos_name, pos)
     conn <- select(conn, -all_of(pos_name))
     # window_order() persists and would reorder later row_number() calls
     window_order(conn)
