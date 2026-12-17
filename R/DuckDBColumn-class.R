@@ -63,6 +63,16 @@
 #'   }
 #' }
 #'
+#' @section Comparison Methods:
+#' Methods for comparing DuckDBColumn elements:
+#' \describe{
+#'   \item{\code{duplicated(x, incomparables=FALSE, fromLast=FALSE)}:}{
+#'     Find duplicate elements, as for a base R vector, from the collected
+#'     values. Returns a logical vector. \code{NaN} and \code{NA} count as one
+#'     value.
+#'   }
+#' }
+#'
 #' @return
 #' Objects of class \code{DuckDBColumn} extend \link[S4Vectors]{Vector}.
 #'
@@ -87,6 +97,8 @@
 #' @aliases extractROWS,DuckDBColumn,ANY-method
 #' @aliases head,DuckDBColumn-method
 #' @aliases tail,DuckDBColumn-method
+#'
+#' @aliases duplicated,DuckDBColumn-method
 #'
 #' @aliases as.vector,DuckDBColumn-method
 #' @aliases xtfrm,DuckDBColumn-method
@@ -269,6 +281,22 @@ setMethod("tail", "DuckDBColumn", function(x, n = 6L, ...) {
     } else {
         extractROWS(x, (len + 1L) - rev(seq_len(n)))
     }
+})
+
+### - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+### Comparison Methods
+###
+
+#' @export
+setMethod("duplicated", "DuckDBColumn", function(x, incomparables = FALSE, fromLast = FALSE, ...) {
+    if (!identical(incomparables, FALSE))
+        stop("the \"duplicated\" method for Vector objects ",
+             "only accepts 'incomparables=FALSE'")
+    if (!isTRUEorFALSE(fromLast))
+        stop("'fromLast' must be TRUE or FALSE")
+    v <- as.vector(x)
+    if (is.double(v)) v[is.nan(v)] <- NA
+    unname(duplicated(v, fromLast = fromLast))
 })
 
 ### - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

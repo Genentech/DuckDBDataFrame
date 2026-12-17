@@ -282,6 +282,19 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
         }
         slist <- lazy_query[["select"]]
 
+        sym <- vapply(as.list(datacols), function(y) {
+            if (is.name(y)) as.character(y) else NA_character_
+        }, character(1L), USE.NAMES = FALSE)
+        same <- !is.na(sym) & sym == names(datacols) &
+            names(datacols) %in% slist[["name"]]
+        if (any(same)) {
+            datacols <- datacols[!same]
+            k <- length(datacols)
+        }
+        if (k == 0L) {
+            return(conn)
+        }
+
         # Create the tibble for the mutation
         env <- setNames(slist[["expr"]], slist[["name"]])
         expr <- lapply(unname(as.list(datacols)), function(y) {
@@ -326,20 +339,25 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
     conn <- .mutate_datacols(conn, datacols)
 
     # Select datacols first, then keycols
-    conn <- select(conn, !!!lapply(c(dcols, kcols), as.name))
+    conn <- select(conn, all_of(c(dcols, kcols)))
 
     conn
 }
 
-# Find contiguous integer ranges in a sorted integer vector
-# Returns a list of c(start, end) pairs
-.find_contiguous_ranges <- function(x) {
+# Find contiguous integer ranges in an integer vector
+# Returns a list of c(start, end) pairs, or NULL as soon as there would be more
+# than 'max_ranges' of them (the caller falls back to another strategy, so the
+# list of a scattered set of keys is never built).
+.find_contiguous_ranges <- function(x, max_ranges = Inf) {
+    # A missing key names no row and is not part of any run
+    x <- x[!is.na(x)]
     if (length(x) == 0L) return(list())
-    x <- sort(unique(x))
+    if (is.unsorted(x, strictly = TRUE)) x <- sort(unique(x))
     if (length(x) == 1L) return(list(c(x, x)))
 
     # Find break points where values are not consecutive
-    breaks <- which(diff(x) != 1L)
+    breaks <- which(x[-1L] != x[-length(x)] + 1)
+    if (length(breaks) + 1L > max_ranges) return(NULL)
     starts <- c(1L, breaks + 1L)
     ends <- c(breaks, length(x))
 
@@ -626,6 +644,21 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
     if (all(tabulate(m, length(m)) == 1L)) m else NULL
 }
 
+.storedKeyOrderOf <- function(keycol, values, rnames = values) {
+    if (.hasKeyLabels(keycol) ||
+        !((is.character(keycol) && is.character(values)) ||
+          ((is.integer(keycol) || is.integer64(keycol)) &&
+           (is.integer(values) || is.integer64(values))))) {
+        keys <- if (.hasKeyLabels(keycol)) names(keycol) else as.character(keycol)
+        return(.storedKeyOrder(keys, rnames))
+    }
+    if (length(keycol) != length(values)) {
+        return(NULL)
+    }
+    m <- bit64::match(unname(keycol), values)
+    if (all(tabulate(m, length(m)) == 1L)) m else NULL
+}
+
 # Reorder a query-materialized, query-labeled result into an object's canonical
 # (stored-key) row order WITHOUT relabelling.
 .reindexByStoredKeys <- function(result, keys) {
@@ -661,7 +694,8 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
         # For integer keys, try to use BETWEEN predicates (enables row group pruning)
         range_filter <- NULL
         if ((is.integer(set) || is.integer64(set)) && k > 0L) {
-            ranges <- .find_contiguous_ranges(set)
+            ranges <- .find_contiguous_ranges(
+                set, min(max(10L, k / 10L), .KEY_FILTER_JOIN_THRESHOLD))
             # Use range predicates if they're more efficient than IN list.
             # Heuristic: use ranges if total range count is small relative to
             # set size, but that ratio alone has no absolute ceiling, and
@@ -669,8 +703,7 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
             # R's stack on a clustered (not random) subset with thousands of
             # ranges. Cap at .KEY_FILTER_JOIN_THRESHOLD too, falling back to
             # the join-based path instead.
-            if (length(ranges) <= max(10L, k / 10L) &&
-                length(ranges) <= .KEY_FILTER_JOIN_THRESHOLD) {
+            if (!is.null(ranges)) {
                 range_filter <- .build_range_filter(conn, i, ranges)
             }
         }
@@ -1032,7 +1065,7 @@ setReplaceMethod("colnames", "DuckDBTable", function(x, value) {
 
     schema <- tryCatch({
         mutated <- .mutate_datacols(conn, datacols)
-        mutated <- select(mutated, !!!as.list(names(datacols)))
+        mutated <- select(mutated, all_of(names(datacols)))
         sql <- sql_render(mutated)
 
         db_conn <- mutated$src$con
@@ -1691,8 +1724,8 @@ all.equal.DuckDBTable <- function(target, current, check.datacols = FALSE, ...) 
 #' @importFrom bit64 as.integer64
 #' @importFrom dplyr filter semi_join
 .keep_positions <- function(conn, col_name, pos) {
-    ranges <- .find_contiguous_ranges(pos)
-    if (length(ranges) > 0L && length(ranges) <= .KEY_FILTER_JOIN_THRESHOLD) {
+    ranges <- .find_contiguous_ranges(pos, .KEY_FILTER_JOIN_THRESHOLD)
+    if (length(ranges) > 0L) {
         return(filter(conn, !!.build_range_filter(conn, col_name, ranges)))
     }
     if (length(pos) > .KEY_FILTER_JOIN_THRESHOLD) {
@@ -1749,7 +1782,16 @@ all.equal.DuckDBTable <- function(target, current, check.datacols = FALSE, ...) 
                  "no row names, so use a numeric or logical 'i'")
         }
         kk <- x@keycols[[k]]
-        pos <- match(sub, if (.hasKeyLabels(kk)) names(kk) else kk)
+        if (.hasKeyLabels(kk)) {
+            pos <- match(sub, names(kk))
+        } else if (is.integer(kk) || is.integer64(kk)) {
+            ik <- suppressWarnings(
+                if (is.integer64(kk)) as.integer64(sub) else as.integer(sub))
+            ik[!is.na(ik) & as.character(ik) != sub] <- NA
+            pos <- bit64::match(ik, unname(kk))
+        } else {
+            pos <- match(sub, kk)
+        }
         if (anyNA(pos)) {
             stop("subscript contains invalid names: ",
                  paste0("'", utils::head(sub[is.na(pos)], 3L), "'",
@@ -1919,16 +1961,14 @@ setMethod("tail", "DuckDBTable", function(x, n = 6L, ...) {
 ### Binding
 ###
 
-#' @importFrom dplyr all_of mutate select
-#' @importFrom stats setNames
+#' @importFrom dbplyr lazy_select_query
 .as_union_branch <- function(conn) {
     if (is.null(conn$lazy_query$limit)) {
         return(conn)
     }
-    cols <- colnames(conn)
-    tmp <- freshName(cols, "__branch__")
-    conn <- mutate(conn, !!!setNames(list(0L), tmp))
-    select(conn, all_of(cols))
+    conn$lazy_query <- lazy_select_query(conn$lazy_query,
+                                         select_operation = "select")
+    conn
 }
 
 #' @export

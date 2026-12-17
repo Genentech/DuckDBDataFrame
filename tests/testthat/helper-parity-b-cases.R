@@ -27,6 +27,9 @@
 
 .group_rows <- function(...) unlist(list(...), recursive = FALSE)
 
+.dup_nan_reason <- paste("base R tells NaN from NA in duplicated(); a column counts them as",
+                         "one value")
+
 parity_cases <- c(
     # Math
     list(.math("abs"), .math("sign"), .math("ceiling"), .math("floor"), .math("trunc"),
@@ -97,6 +100,10 @@ parity_cases <- c(
          .case("%in% scalar", "%in%", function(x, y) x %in% 2.5),
          .case("unique", "unique", function(x, y) unique(x)),
          .case("unique fromLast", "unique", function(x, y) unique(x, fromLast = TRUE)),
+         .case("duplicated", "duplicated", function(x, y) duplicated(x), c("numeric", "string"),
+               skip = c(with_nan = .dup_nan_reason, with_inf = .dup_nan_reason)),
+         .case("duplicated fromLast", "duplicated", function(x, y) duplicated(x, fromLast = TRUE), c("numeric", "string"),
+               skip = c(with_nan = .dup_nan_reason, with_inf = .dup_nan_reason)),
          .case("table", "table", function(x, y) table(x), c("numeric", "string")),
          .case("table useNA", "table", function(x, y) table(x, useNA = "ifany"), c("numeric", "string"),
                skip = c(with_inf = paste("base R puts NA and NaN in the order in which they occur in",

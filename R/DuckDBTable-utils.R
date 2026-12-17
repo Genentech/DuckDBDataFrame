@@ -1455,11 +1455,21 @@ addRowPosition <- function(x, conn, name) {
         idx_name <- freshName(c(colnames(conn), idx_names),
                                paste0("__position_", k, "__"))
         idx_names <- c(idx_names, idx_name)
-        mapping <- setNames(data.frame(keys, seq_along(keys), stringsAsFactors = FALSE),
-                            c(k, idx_name))
-        mapping <- copy_to(dbconn(x), mapping, name = basename(tempfile("keypos_")),
-                           temporary = TRUE, overwrite = FALSE)
-        conn <- inner_join(conn, mapping, by = k)
+        n_k <- length(keys)
+        dense <- (is.integer(keys) || is.integer64(keys)) && n_k > 0L && !anyNA(keys) &&
+            !is.unsorted(keys, strictly = TRUE) &&
+            isTRUE(as.numeric(keys[n_k]) - as.numeric(keys[1L]) == n_k - 1)
+        if (dense) {
+            first <- sql(as.character(keys[1L]))
+            conn <- mutate(conn, !!!setNames(list(call("+", call("-", as.name(k), first), 1L)),
+                                             idx_name))
+        } else {
+            mapping <- setNames(data.frame(keys, seq_along(keys), stringsAsFactors = FALSE),
+                                c(k, idx_name))
+            mapping <- copy_to(dbconn(x), mapping, name = basename(tempfile("keypos_")),
+                               temporary = TRUE, overwrite = FALSE)
+            conn <- inner_join(conn, mapping, by = k)
+        }
         term <- call("*", call("-", as.name(idx_name), 1L), stride)
         pos <- if (is.null(pos)) term else call("+", pos, term)
         stride <- stride * length(keys)

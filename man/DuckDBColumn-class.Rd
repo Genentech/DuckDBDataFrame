@@ -18,6 +18,7 @@
 \alias{extractROWS,DuckDBColumn,ANY-method}
 \alias{head,DuckDBColumn-method}
 \alias{tail,DuckDBColumn-method}
+\alias{duplicated,DuckDBColumn-method}
 \alias{as.vector,DuckDBColumn-method}
 \alias{xtfrm,DuckDBColumn-method}
 \alias{realize,DuckDBColumn-method}
@@ -92,6 +93,18 @@ In the code snippets below, \code{x} is a DuckDBColumn object:
     If \code{n} is non-negative, returns the last n elements of \code{x}.
     If \code{n} is negative, returns all but the first \code{abs(n)} elements
     of \code{x}.
+  }
+}
+}
+
+\section{Comparison Methods}{
+
+Methods for comparing DuckDBColumn elements:
+\describe{
+  \item{\code{duplicated(x, incomparables=FALSE, fromLast=FALSE)}:}{
+    Find duplicate elements, as for a base R vector, from the collected
+    values. Returns a logical vector. \code{NaN} and \code{NA} count as one
+    value.
   }
 }
 }
