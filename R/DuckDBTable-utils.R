@@ -1455,10 +1455,7 @@ addRowPosition <- function(x, conn, name) {
         idx_name <- freshName(c(colnames(conn), idx_names),
                                paste0("__position_", k, "__"))
         idx_names <- c(idx_names, idx_name)
-        n_k <- length(keys)
-        dense <- (is.integer(keys) || is.integer64(keys)) && n_k > 0L && !anyNA(keys) &&
-            !is.unsorted(keys, strictly = TRUE) &&
-            isTRUE(as.numeric(keys[n_k]) - as.numeric(keys[1L]) == n_k - 1)
+        dense <- .consecutive_integers(keys)
         if (dense) {
             first <- sql(as.character(keys[1L]))
             conn <- mutate(conn, !!!setNames(list(call("+", call("-", as.name(k), first), 1L)),

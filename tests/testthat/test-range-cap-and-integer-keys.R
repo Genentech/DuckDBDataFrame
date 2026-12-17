@@ -176,6 +176,25 @@ test_that(".find_contiguous_ranges keeps keys apart when their gap overflows an 
     expect_identical(f(NA_integer_), list())
 })
 
+test_that("integer64 keys that include the maximum stay apart when they are not in order", {
+    f <- DuckDBDataFrame:::.find_contiguous_ranges
+    mx <- bit64::as.integer64("9223372036854775807")
+    one <- bit64::as.integer64(1)
+    ends <- function(r) vapply(r, function(z) paste(as.character(z), collapse = ":"), "")
+    expect_identical(ends(f(c(mx, one))), c("1:1", paste0(as.character(mx), ":", as.character(mx))))
+    expect_identical(ends(f(c(mx, mx - 1, one))),
+                     c("1:1", paste0(as.character(mx - 1), ":", as.character(mx))))
+
+    # the file also holds a row between the two keys. reversing the keys must
+    # keep those two rows, in the order asked, and not the row between them.
+    d <- data.frame(id = c(one, bit64::as.integer64(2), mx), v = c(10L, 20L, 40L))
+    p <- tempfile(fileext = ".parquet"); on.exit(unlink(p), add = TRUE)
+    arrow::write_parquet(d, p)
+    x <- DuckDBDataFrame(p, datacols = "v", keycol = list(id = c(one, mx)))
+    expect_identical(as.data.frame(x)$v, c(10L, 40L))
+    expect_identical(as.data.frame(x[2:1, , drop = FALSE])$v, c(40L, 10L))
+})
+
 test_that("a key set whose keys lie more than .Machine$integer.max apart selects exactly those rows", {
     d <- data.frame(id = c(-2147483647L, 0L, 1L, 2147483647L), v = c(10L, 20L, 30L, 40L))
     p <- tempfile(fileext = ".parquet"); on.exit(unlink(p), add = TRUE)
