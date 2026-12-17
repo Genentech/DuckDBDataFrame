@@ -676,8 +676,7 @@ function(x, row.names = NULL, optional = FALSE, ...) {
         # Columns from SQL are ordered: datacols first, then keycols
         rnames <- .map_keycol_names(x@keycols[[1L]], df[[ncol(df)]], named = FALSE)
         cols <- seq_along(x@datacols)
-        stored <- if (has_row_number(x)) NULL else keydimnames(x)[[1L]]
-        m <- if (has_row_number(x)) NULL else .storedKeyOrder(stored, rnames)
+        m <- if (has_row_number(x)) NULL else .storedKeyOrderOf(x@keycols[[1L]], df[[ncol(df)]], rnames)
         if (!is.null(m)) {
             rownames(df) <- rnames
             df <- if (is.unsorted(m)) df[m, cols, drop = FALSE] else df[, cols, drop = FALSE]

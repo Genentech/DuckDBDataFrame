@@ -1,3 +1,42 @@
+# DuckDBDataFrame 1.1.16
+
+## Performance
+
+- `duplicated()` of a column is answered from the collected values, where it ranked
+  every value in DuckDB (a column of a million strings: 6.8 s to 0.9 s; five million:
+  50 s to 5.9 s).
+- A filter by a set of integer keys stops looking for runs of consecutive keys as soon
+  as there are more of them than the filter can use as `BETWEEN` tests, where it built
+  the whole list of runs first and then discarded it (`tblconn()` of a table filtered by
+  500,000 scattered keys: 0.21 s to 0.02 s). The SQL is the same.
+- A table with an integer key is put in stored key order by matching the integer keys
+  themselves, not their text (collecting a million rows: 0.39 s to 0.09 s). A character
+  subscript of an integer key is matched in the same way (1,000 keys among five million:
+  0.82 s to 0.10 s). A subscript that is not the canonical text of an integer, such as
+  `"05"` or `"1e3"`, still names no key.
+- A table with thousands of columns is built and collected much faster: an unchanged
+  column is no longer translated to SQL again at every render, and the selection of the
+  columns is no longer quadratic in their number (2,000 columns: build 3.4 s to 0.2 s and
+  each collect 3.3 s to 0.2 s; 5,000 columns: 9.6 s to 0.8 s and 9.1 s to 0.7 s).
+- `unique()` of a table whose integer keys are consecutive computes the position of each
+  row from its key, where it joined a table of positions (a million rows: build 0.15 s to
+  0.08 s, collect 42 percent faster).
+
+## Bug fixes
+
+- `duplicated()` of an `integer64` column returned wrong values, and of a column of a
+  million doubles it could flag a value that occurs once.
+- `duplicated(x, fromLast = TRUE)` of a column of a table that is numbered by row is no
+  longer an error.
+- Two integer keys more than `.Machine$integer.max` apart were taken as consecutive, so
+  a filter by them kept every row between them and `as.data.frame()` failed with a
+  message about keys naming more than one row (issue 10). The same held for `integer64`
+  keys near the ends of the type. A set of keys with a missing key, as a filter by
+  `integer64` values can be, no longer gives a range with a missing bound.
+- Strings that differ only in how they collate (a composed and a decomposed `é`) are no
+  longer counted as one value by `duplicated()` outside the C locale; they are compared
+  as base R compares them.
+
 # DuckDBDataFrame 1.1.15
 
 ## Performance
