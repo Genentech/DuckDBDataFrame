@@ -187,3 +187,13 @@ maxValues <- function() {
 .sqlIsNaN <- function(expr) {
     call("coalesce", call("isnan", call("as.double", call("as.character", expr))), FALSE)
 }
+
+### CASE WHEN cond THEN yes ELSE no END, for a condition that is never NULL
+### (every .sqlIsNaN() is wrapped in coalesce(), and so are the tests built from
+### it). dbplyr writes ifelse(cond, yes, no) as CASE WHEN cond THEN yes WHEN NOT
+### cond THEN no END, which carries the whole test twice, and a test that is
+### NULL would give NULL there where ELSE would give 'no'. Use it only where the
+### condition cannot be NULL, so that both forms agree.
+.ifElse <- function(cond, yes, no) {
+    call("case_when", call("~", cond, yes), call("~", TRUE, no))
+}

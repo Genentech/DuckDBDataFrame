@@ -572,7 +572,7 @@ ORDER BY function_name",
         } else if (integer) {
             ans <- call(.Generic, a, b)
             if (identical(.Generic, "%/%")) {
-                ans <- call("ifelse", call("coalesce", call("==", b, 0L), FALSE), NA, ans)
+                ans <- .ifElse(call("coalesce", call("==", b, 0L), FALSE), NA, ans)
             }
             ans <- call("as.integer", ans)
         } else if (.Generic %in% c("%%", "%/%")) {
@@ -581,7 +581,7 @@ ORDER BY function_name",
             ans <- call(.Generic, a, b)
             if (compare && length(nan) > 0L) {
                 cond <- if (length(nan) == 1L) nan[[1L]] else call("|", nan[[1L]], nan[[2L]])
-                ans <- call("ifelse", cond, NA, ans)
+                ans <- .ifElse(cond, NA, ans)
             }
         }
         ans
@@ -647,7 +647,7 @@ setMethod("Math", "DuckDBTable", function(x) {
         return(exp(x) - 1)
     }
     if (.Generic == "sign" && .aggrCanHoldNaN(x)) {
-        return(.mapDatacols(x, function(col) call("ifelse", .sqlIsNaN(col), col, call("sign", col))))
+        return(.mapDatacols(x, function(col) .ifElse(.sqlIsNaN(col), col, call("sign", col))))
     } else if (.Generic == "tanh") {
         return(.mapDatacols(x, function(col) call("TANH", col)))
     }
@@ -810,9 +810,9 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
     if (nan == "na" && can_nan) {
         has_na <- call("|", has_na, has_nan)
     } else if (nan == "nan" && can_nan) {
-        stat <- call("ifelse", has_nan, .aggrSQL("NaN"), stat)
+        stat <- .ifElse(has_nan, .aggrSQL("NaN"), stat)
     }
-    call("ifelse", has_na, NA, stat)
+    .ifElse(has_na, NA, stat)
 }
 
 #' @importFrom dplyr collect summarize
@@ -825,7 +825,7 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
     }
     y <- x@datacols[[1L]]
     if (na.rm && .aggrCanHoldNaN(x)) {
-        y <- call("ifelse", .sqlIsNaN(y), NA, y)
+        y <- .ifElse(.sqlIsNaN(y), NA, y)
     }
     aggr <- lapply(specs, function(spec) .aggrExpr(x, y, spec$fun, na.rm, spec$nan))
     aggr[["__nonmissing__"]] <- call("count", y)
@@ -1046,7 +1046,7 @@ function(x, probs = seq(0, 1, 0.25), na.rm = FALSE, names = TRUE, type = 7, digi
     }
     y <- x@datacols[[1L]]
     if (na.rm && .aggrCanHoldNaN(x)) {
-        y <- call("ifelse", .sqlIsNaN(y), NA, y)
+        y <- .ifElse(.sqlIsNaN(y), NA, y)
     }
     if (!is.numeric(probs))
         stop("'probs' must be numeric")
@@ -1103,12 +1103,12 @@ setMethod("IQR", "DuckDBTable", function(x, na.rm = FALSE, type = 7) {
 .extremeCall <- function(fun, a, b, na.rm, nan = c(FALSE, FALSE)) {
     ans <- call(fun, a, b)
     if (isTRUE(na.rm)) {
-        if (nan[1L]) ans <- call("ifelse", .sqlIsNaN(a), b, ans)
-        if (nan[2L]) ans <- call("ifelse", .sqlIsNaN(b), a, ans)
+        if (nan[1L]) ans <- .ifElse(.sqlIsNaN(a), b, ans)
+        if (nan[2L]) ans <- .ifElse(.sqlIsNaN(b), a, ans)
         return(ans)
     }
-    if (nan[1L]) ans <- call("ifelse", .sqlIsNaN(a), a, ans)
-    if (nan[2L]) ans <- call("ifelse", .sqlIsNaN(b), b, ans)
+    if (nan[1L]) ans <- .ifElse(.sqlIsNaN(a), a, ans)
+    if (nan[2L]) ans <- .ifElse(.sqlIsNaN(b), b, ans)
     call("ifelse", call("|", call("is.na", a), call("is.na", b)), NA, ans)
 }
 
@@ -1455,10 +1455,7 @@ addRowPosition <- function(x, conn, name) {
         idx_name <- freshName(c(colnames(conn), idx_names),
                                paste0("__position_", k, "__"))
         idx_names <- c(idx_names, idx_name)
-        n_k <- length(keys)
-        dense <- (is.integer(keys) || is.integer64(keys)) && n_k > 0L && !anyNA(keys) &&
-            !is.unsorted(keys, strictly = TRUE) &&
-            isTRUE(as.numeric(keys[n_k]) - as.numeric(keys[1L]) == n_k - 1)
+        dense <- .consecutive_integers(keys)
         if (dense) {
             first <- sql(as.character(keys[1L]))
             conn <- mutate(conn, !!!setNames(list(call("+", call("-", as.name(k), first), 1L)),

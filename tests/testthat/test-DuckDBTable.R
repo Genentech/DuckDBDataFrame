@@ -596,3 +596,20 @@ test_that("the names of keydimnames<- are the key columns, and a name that is no
     expect_identical(keydimnames(copy)$alcgp, letters[1:4])
     expect_identical(keydimnames(copy)$agegp, LETTERS[1:6])
 })
+
+test_that("parquetSource names what DuckDBTable() reads", {
+    df <- data.frame(a = 1:5, b = letters[1:5])
+    f <- tempfile(fileext = ".parquet")
+    arrow::write_parquet(df, f)
+    d <- tempfile()
+    dir.create(d)
+    arrow::write_parquet(df[1:2, ], file.path(d, "part-0.parquet"))
+    arrow::write_parquet(df[3:5, ], file.path(d, "part-1.parquet"))
+    conn <- acquireDuckDBConn()
+    for (p in c(f, d)) {
+        got <- DBI::dbGetQuery(conn, sprintf("SELECT count(*) AS n, sum(a) AS s FROM %s", parquetSource(p)))
+        expect_equal(got$n, 5)
+        expect_equal(got$s, 15)
+    }
+    expect_error(parquetSource(file.path(d, "nowhere")), "does not exist")
+})
