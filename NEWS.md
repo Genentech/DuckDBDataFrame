@@ -1,3 +1,31 @@
+# DuckDBDataFrame 1.0.17
+
+## New
+
+- `parquetSource(path)` returns the table expression that `DuckDBTable()` reads for a
+  Parquet file, a directory of parts or a remote path (a `read_parquet(...)` call to put
+  after `FROM`), so that other packages can run their own SQL on a resource without
+  building a table.
+
+## Performance
+
+- The test for a `NaN` that comparisons, `sign()`, `pmax()`, `pmin()` and the aggregates
+  with `na.rm = TRUE` write is now one `CASE WHEN test THEN ... ELSE ... END`, where it
+  was `CASE WHEN test THEN ... WHEN NOT test THEN ... END` with the whole test written
+  twice. The values are the same (the test is never `NULL`); the SQL is shorter and a
+  filter on a column of doubles is about twice as fast (4 million rows, `x > 1`: 0.63 s
+  to 0.33 s).
+
+## Bug fixes
+
+- Keys of type `integer64` that are out of order are no longer taken for sorted
+  (issue 12). `is.unsorted()` compares an `integer64` as a double, and negative keys and
+  keys near the largest value look sorted in either order. A filter by such keys could
+  drop rows (keys `c(max, 1)` returned no row and warned of an overflow), and `unique()`
+  of a table with consecutive keys in another order followed the wrong row order. The
+  keys are now compared in their own type, and a run of consecutive keys is recognized
+  without overflowing at the largest value.
+
 # DuckDBDataFrame 1.0.16
 
 ## Performance

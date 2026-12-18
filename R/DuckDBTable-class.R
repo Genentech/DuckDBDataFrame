@@ -344,6 +344,42 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
     conn
 }
 
+# is.unsorted() compares an integer64 as a double. Values that are NaN as
+# doubles (ordinary negative keys, and keys near the top of the type) then
+# look sorted in either order, so a later step that assumes the order is
+# wrong. Compare those keys in their own type.
+.strictly_increasing_keys <- function(x) {
+    if (length(x) <= 1L) {
+        return(TRUE)
+    }
+    if (is.integer64(x)) {
+        all(x[-1L] > x[-length(x)])
+    } else {
+        !is.unsorted(x, strictly = TRUE)
+    }
+}
+
+# TRUE when keys are exactly first, first + 1, ... with no gap and no repeat.
+# The position of each row is then (key - first + 1).
+.consecutive_integers <- function(keys) {
+    n_k <- length(keys)
+    if (n_k == 0L || anyNA(keys)) {
+        return(FALSE)
+    }
+    if (is.integer64(keys)) {
+        if (n_k == 1L) {
+            return(TRUE)
+        }
+        succ <- suppressWarnings(keys[-n_k] + 1)
+        !anyNA(succ) && all(keys[-1L] == succ)
+    } else if (is.integer(keys)) {
+        !is.unsorted(keys, strictly = TRUE) &&
+            isTRUE(as.numeric(keys[n_k]) - as.numeric(keys[1L]) == n_k - 1)
+    } else {
+        FALSE
+    }
+}
+
 # Find contiguous integer ranges in an integer vector
 # Returns a list of c(start, end) pairs, or NULL as soon as there would be more
 # than 'max_ranges' of them (the caller falls back to another strategy, so the
@@ -352,7 +388,7 @@ setMethod("dbconn", "DuckDBTable", function(x) x@conn$src$con)
     # A missing key names no row and is not part of any run
     x <- x[!is.na(x)]
     if (length(x) == 0L) return(list())
-    if (is.unsorted(x, strictly = TRUE)) x <- sort(unique(x))
+    if (!.strictly_increasing_keys(x)) x <- sort(unique(x))
     if (length(x) == 1L) return(list(c(x, x)))
 
     # Find break points where values are not consecutive
@@ -1465,6 +1501,23 @@ setValidity2("DuckDBTable", function(x) {
     }
     files
 }
+
+#' The SQL source of a Parquet resource
+#'
+#' The table expression that \code{DuckDBTable()} reads for a path, so that code
+#' outside the class can query a resource with its own SQL (counts, minima and
+#' maxima of a column) without building a table.
+#'
+#' @param path A Parquet file, a directory of Parquet parts, or a remote path.
+#'     A directory marked as incomplete, a directory without Parquet files and a
+#'     path that does not exist stop with an error, as they do in
+#'     \code{DuckDBTable()}.
+#' @return A character string that DuckDB reads as a table expression (a
+#'     \code{read_parquet(...)} call for Parquet), to put after \code{FROM}. It
+#'     is SQL text for one query on one connection, not a stable value to store.
+#' @seealso \code{\link{buildParquetCopySQL}} for the writing side.
+#' @export
+parquetSource <- function(path) .wrapConn(path)
 
 #' @importFrom S4Vectors isSingleString
 .wrapConn <- function(x) {

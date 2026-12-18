@@ -47,6 +47,23 @@ test_that("unique() of dense, gapped, negative, integer64 and unsorted-request k
     }
 })
 
+test_that("unique() follows row order when consecutive integer64 keys were reordered", {
+    # keys -5:-1 are consecutive, so the fast path applies. positions
+    # c(1, 3, 2, 4, 5) keep the minimum first and the maximum last, but the
+    # middle is not sorted. is.unsorted() does not see that for integer64.
+    k <- bit64::as.integer64(-5:-1)
+    d <- data.frame(k = k, g = c("b", "c", "a", "a", "d"), stringsAsFactors = FALSE)
+    p <- tempfile(fileext = ".parquet"); on.exit(unlink(p), add = TRUE)
+    arrow::write_parquet(d, p)
+    t <- DuckDBDataFrame(p, datacols = "g", keycol = "k")
+    y <- t[c(1L, 3L, 2L, 4L, 5L), , drop = FALSE]
+    rows <- as.data.frame(y)
+    expect_identical(rows$g, c("b", "a", "c", "a", "d"))
+    expect_identical(as.data.frame(unique(y))$g, unique(rows$g))
+    expect_identical(as.data.frame(unique(y, fromLast = TRUE))$g,
+                     unique(rows$g, fromLast = TRUE))
+})
+
 test_that("unique() of a dense keyed table sends no table of positions", {
     f <- .ka_df(2000L); on.exit(unlink(f$path), add = TRUE)
     k <- DuckDBDataFrame(f$path, datacols = c("a", "g"), keycol = "id")
