@@ -210,3 +210,43 @@ test_that("Arith of integers agrees with R at zero and negative numbers, and sta
     expect_identical(unname(type(A %/% B)), "integer")
     expect_identical(unname(type(A %% 2)), "double")
 })
+
+test_that("sign() keeps a NaN on every double column of a multi-column table", {
+    path <- tempfile(fileext = ".parquet")
+    on.exit(unlink(path))
+    df <- data.frame(id = letters[1:4],
+                     x = c(1, NaN, -3, NA),
+                     y = c(NaN, 0, 2, -2),
+                     n = c(5L, 3L, -7L, NA))
+    arrow::write_parquet(df, path)
+    dt <- DuckDBDataFrame(path, datacols = c("x", "y", "n"), keycol = "id")
+    all_dbl <- sign(dt[, c("x", "y")])
+    .same(all_dbl[["x"]], sign(df$x))
+    .same(all_dbl[["y"]], sign(df$y))
+    mixed <- sign(dt[, c("x", "n")])
+    .same(mixed[["x"]], sign(df$x))
+    .same(mixed[["n"]], sign(df$n))
+    tbl <- DuckDBTable(path, datacols = c("x", "y", "n"), keycols = "id")
+    .same(as.data.frame(sign(tbl[, c("x", "y")]))[["x"]], sign(df$x))
+    .same(as.data.frame(sign(tbl[, c("x", "n")]))[["x"]], sign(df$x))
+})
+
+test_that("%/% and %% on a mixed-type table keep the integer column integer", {
+    e <- .edge_table()
+    on.exit(unlink(e$path))
+    mixed <- e$dt[, c("x", "n")]
+    n <- e$df$n
+    got <- mixed %/% 0L
+    expect_identical(unname(coltypes(got)), c("double", "integer"))
+    .same(got[["n"]], n %/% 0L)
+    got <- mixed %/% 3L
+    expect_identical(unname(coltypes(got)), c("double", "integer"))
+    .same(got[["n"]], n %/% 3L)
+    got <- mixed %% 3L
+    expect_identical(unname(coltypes(got)), c("double", "integer"))
+    .same(got[["n"]], n %% 3L)
+    tbl <- DuckDBTable(e$path, datacols = c("x", "n"), keycols = "id")
+    expect_identical(unname(coltypes(tbl %/% 0L)), c("double", "integer"))
+    expect_identical(unname(coltypes(tbl %/% 3L)), c("double", "integer"))
+    expect_identical(unname(coltypes(tbl %% 3L)), c("double", "integer"))
+})

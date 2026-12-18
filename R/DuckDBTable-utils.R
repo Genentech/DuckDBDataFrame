@@ -552,7 +552,6 @@ ORDER BY function_name",
     ta <- rep_len(if (is.null(t1)) "other" else t1, n)
     tb <- rep_len(if (is.null(t2)) "other" else t2, n)
     compare <- .Generic %in% c("==", "!=", "<", "<=", ">", ">=")
-    integer <- .Generic %in% c("%%", "%/%") && !any(c(t1, t2) %in% "double")
     ea <- eb <- vector("list", n)
     relational <- .Generic %in% c("<", "<=", ">", ">=")
     if (relational && length(x@collevels) > 0L) {
@@ -567,6 +566,8 @@ ORDER BY function_name",
         nan <- list(.opsNaNTest(a, ta), .opsNaNTest(b, tb))
         nan <- nan[!vapply(nan, is.null, NA)]
         a <- .opsParen(.opsScalar(a)); b <- .opsParen(.opsScalar(b))
+        integer <- .Generic %in% c("%%", "%/%") &&
+            !identical(ta, "double") && !identical(tb, "double")
         if (identical(.Generic, "^")) {
             ans <- .opsPow(a, b)
         } else if (integer) {
@@ -646,8 +647,17 @@ setMethod("Math", "DuckDBTable", function(x) {
     } else if (.Generic == "expm1") {
         return(exp(x) - 1)
     }
-    if (.Generic == "sign" && .aggrCanHoldNaN(x)) {
-        return(.mapDatacols(x, function(col) .ifElse(.sqlIsNaN(col), col, call("sign", col))))
+    if (.Generic == "sign") {
+        types <- coltypes(x)
+        datacols <- Map(function(col, nm) {
+            if (identical(unname(types[[nm]]), "double")) {
+                .ifElse(.sqlIsNaN(col), col, call("sign", col))
+            } else {
+                call("sign", col)
+            }
+        }, x@datacols, names(x@datacols))
+        datacols <- setNames(as.expression(datacols), colnames(x))
+        return(replaceSlots(x, datacols = datacols, check = FALSE))
     } else if (.Generic == "tanh") {
         return(.mapDatacols(x, function(col) call("TANH", col)))
     }
