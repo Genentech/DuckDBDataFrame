@@ -27,6 +27,11 @@
 
 .group_rows <- function(...) unlist(list(...), recursive = FALSE)
 
+.num_lgl <- c("numeric", "logical")
+
+.median_lgl_reason <- paste("base R returns the middle value of an odd number of logicals as a logical",
+                            "(TRUE); a column gives the number (1)")
+
 .dup_nan_reason <- paste("base R tells NaN from NA in duplicated(); a column counts them as",
                          "one value")
 
@@ -67,19 +72,21 @@ parity_cases <- c(
     list(.case("!", "!", function(x, y) !x, "logical"),
          .case("unary minus", "Ops", function(x, y) -x, member = "-")),
     # Summary
-    .summary("sum"), .summary("min"), .summary("max"), .summary("range"), .summary("prod"),
+    # a logical column is 0 and 1 to base R: sum, product and the statistics below are run on it too
+    .summary("sum", .num_lgl), .summary("min"), .summary("max"), .summary("range"), .summary("prod", .num_lgl),
     .summary("any", "logical"), .summary("all", "logical"),
     # statistics
-    list(.case("mean", "mean", function(x, y) mean(x)),
-         .case("mean na.rm", "mean", function(x, y) mean(x, na.rm = TRUE)),
-         .case("var", "var", function(x, y) var(x)),
-         .case("var na.rm", "var", function(x, y) var(x, na.rm = TRUE)),
-         .case("sd", "sd", function(x, y) sd(x)),
-         .case("sd na.rm", "sd", function(x, y) sd(x, na.rm = TRUE)),
-         .case("median", "median", function(x, y) median(x, na.rm = TRUE)),
-         .case("quantile", "quantile", function(x, y) quantile(x, c(0.1, 0.5, 0.9), na.rm = TRUE)),
-         .case("IQR", "IQR", function(x, y) IQR(x, na.rm = TRUE)),
-         .case("mad", "mad", function(x, y) mad(x, na.rm = TRUE))),
+    list(.case("mean", "mean", function(x, y) mean(x), .num_lgl),
+         .case("mean na.rm", "mean", function(x, y) mean(x, na.rm = TRUE), .num_lgl),
+         .case("var", "var", function(x, y) var(x), .num_lgl),
+         .case("var na.rm", "var", function(x, y) var(x, na.rm = TRUE), .num_lgl),
+         .case("sd", "sd", function(x, y) sd(x), .num_lgl),
+         .case("sd na.rm", "sd", function(x, y) sd(x, na.rm = TRUE), .num_lgl),
+         .case("median", "median", function(x, y) median(x, na.rm = TRUE), .num_lgl,
+               skip = c(all_true = .median_lgl_reason)),
+         .case("quantile", "quantile", function(x, y) quantile(x, c(0.1, 0.5, 0.9), na.rm = TRUE), .num_lgl),
+         .case("IQR", "IQR", function(x, y) IQR(x, na.rm = TRUE), .num_lgl),
+         .case("mad", "mad", function(x, y) mad(x, na.rm = TRUE), .num_lgl)),
     # parallel extremes
     list(.case("pmax col col", "pmax", function(x, y) pmax(x, y)),
          .case("pmin col col", "pmin", function(x, y) pmin(x, y)),

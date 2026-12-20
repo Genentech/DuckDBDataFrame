@@ -48,6 +48,12 @@
 #'  \code{NaN} for \code{mean}, \code{Inf} for \code{min} and \code{-Inf} for
 #'  \code{max}.
 #'
+#'  A logical column, or a comparison such as \code{x > 2}, counts as 0 and 1
+#'  in \code{sum}, \code{prod}, \code{mean}, \code{var}, \code{sd},
+#'  \code{median}, \code{quantile}, \code{IQR} and \code{mad}, as in base R;
+#'  \code{sum} is an integer. \code{min}, \code{max} and \code{range} of a
+#'  logical column are logical.
+#'
 #' @section Numerical Data Methods:
 #' In the code snippets below, \code{x} is a DuckDBColumn object:
 #' \describe{

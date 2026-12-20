@@ -52,6 +52,12 @@
 #'  \code{NaN} for \code{mean}, \code{Inf} for \code{min} and \code{-Inf} for
 #'  \code{max}.
 #'
+#'  A logical column, or a comparison such as \code{x > 2}, counts as 0 and 1
+#'  in \code{sum}, \code{prod}, \code{mean}, \code{var}, \code{sd},
+#'  \code{median}, \code{quantile}, \code{IQR} and \code{mad}, as in base R;
+#'  \code{sum} is an integer. \code{min}, \code{max} and \code{range} of a
+#'  logical column are logical.
+#'
 #' @section Numerical Data Methods:
 #' In the code snippets below, \code{x} is a DuckDBTable object:
 #' \describe{
@@ -795,6 +801,14 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
 
 .aggrSQL <- function(value) dplyr::sql(sprintf("CAST('%s' AS DOUBLE)", value))
 
+.aggrIsLogical <- function(x) {
+    identical(unname(coltypes(x)), "logical")
+}
+
+.aggrAsNumber <- function(x, y) {
+    if (.aggrIsLogical(x)) call("as.integer", y) else y
+}
+
 .aggrExpr <- function(x, y, fun, na.rm, nan = c("keep", "na", "nan")) {
     nan <- match.arg(nan)
     stat <- if (fun %in% c("fsum", "mad")) call(fun, y) else call(fun, y, na.rm = TRUE)
@@ -827,7 +841,10 @@ setMethod("log", "DuckDBTable", function(x, base = exp(1)) {
     if (na.rm && .aggrCanHoldNaN(x)) {
         y <- .ifElse(.sqlIsNaN(y), NA, y)
     }
-    aggr <- lapply(specs, function(spec) .aggrExpr(x, y, spec$fun, na.rm, spec$nan))
+    y_number <- .aggrAsNumber(x, y)
+    aggr <- lapply(specs, function(spec) {
+        .aggrExpr(x, if (spec$fun %in% c("min", "max")) y else y_number, spec$fun, na.rm, spec$nan)
+    })
     aggr[["__nonmissing__"]] <- call("count", y)
     aggr[["__n__"]] <- call("n")
     res <- .withDuckDBError(as.data.frame(collect(summarize(tblconn(x, select = FALSE), !!!aggr))), "compute a summary")
@@ -914,7 +931,7 @@ setMethod("Summary", "DuckDBTable", function(x, ..., na.rm = FALSE) {
     }
     one <- function(spec) .aggregate(x, list(value = spec), na.rm)[["value"]]
     sumInteger <- function(value) {
-        if (!identical(unname(coltypes(x)), "integer") || is.nan(value)) {
+        if (!(unname(coltypes(x)) %in% c("integer", "logical")) || is.nan(value)) {
             value
         } else if (is.na(value)) {
             NA_integer_
@@ -1048,6 +1065,7 @@ function(x, probs = seq(0, 1, 0.25), na.rm = FALSE, names = TRUE, type = 7, digi
     if (na.rm && .aggrCanHoldNaN(x)) {
         y <- .ifElse(.sqlIsNaN(y), NA, y)
     }
+    y <- .aggrAsNumber(x, y)
     if (!is.numeric(probs))
         stop("'probs' must be numeric")
     eps <- 100 * .Machine$double.eps
