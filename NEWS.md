@@ -1,3 +1,15 @@
+# DuckDBDataFrame 1.1.18
+
+## Bug fixes
+
+- `sum()`, `prod()`, `mean()`, `var()`, `sd()`, `median()`, `quantile()`, `IQR()` and
+  `mad()` of a logical column, or of a comparison such as `x > 2`, no longer fail with
+  `No function matches ... 'fsum(BOOLEAN)'` (and the same for `avg`, `product`,
+  `variance`, `stddev`, `mad` and `quantile_cont`). A logical column is taken as 0 and 1,
+  as in base R, and `sum()` of one is an integer. The median of an even number of
+  logicals was `FALSE` or `TRUE` where base R gives `0.5`; it now gives `0.5`.
+  `min()`, `max()`, `range()`, `any()` and `all()` are unchanged: they return a logical.
+
 # DuckDBDataFrame 1.1.17
 
 ## New
