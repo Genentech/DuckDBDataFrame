@@ -1521,16 +1521,18 @@ parquetSource <- function(path) .wrapConn(path)
 
 #' @importFrom S4Vectors isSingleString
 .wrapConn <- function(x) {
-    if (all(grepl("(?i)\\.(csv|tsv)(\\.gz)?$", x))) {
+    # A local dataset directory can itself be named "data.parquet".
+    local_dir <- isSingleString(x) && !.isRemotePath(x) && dir.exists(x)
+    if (!local_dir && all(grepl("(?i)\\.(csv|tsv)(\\.gz)?$", x))) {
         hive <- .explicitHive(x)
         x <- .wrapFile(.literalIfFile(x), "read_csv", hive)
-    } else if (all(.isParquetName(x))) {
+    } else if (!local_dir && all(.isParquetName(x))) {
         hive <- .explicitHive(x)
         x <- .wrapFile(.literalIfFile(x), "read_parquet", hive)
     } else if (isSingleString(x) && .isRemotePath(x)) {
             files <- .remoteParquetFiles(x)
             x <- .wrapFile(.escapeGlob(files), "read_parquet", .hivePartitioned(files, x))
-    } else if (isSingleString(x) && dir.exists(x)) {
+    } else if (local_dir) {
             if (file.exists(file.path(x, .INCOMPLETE_MARKER))) {
                 .stopIncomplete(x)
             }
